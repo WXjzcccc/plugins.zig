@@ -1,4 +1,4 @@
-# Zig 插件模板（LPP v2 / SDK 0.2.0）
+# Zig 插件模板（LPP v2 / SDK 0.3.0）
 
 一个能加载、能出结果、能打包的最小 LovelyCarve 插件：读取 Linux 系统视图里的
 `etc/os-release`，每个上报字段产出一条带类型的记录。
@@ -8,6 +8,7 @@
 | 文件 | 作用 |
 |---|---|
 | `src/root.zig` | 身份、记录结构、**分析逻辑**、测试用的假宿主 |
+| `src/icons/` | 插件与记录类型的 SVG 图标（`@embedFile` 编进库） |
 | `src/describe.zig` | 从库代码导出 `schema.json`（`zig build schema` 使用） |
 | `build.zig` / `build.zig.zon` | 产出动态库、测试、`schema` 与 `package` 步骤 |
 | `scripts/pack.zig` | 暂存包目录、写 SHA-256、打成 STORED ZIP（无外部工具） |
@@ -77,7 +78,7 @@ const RELEASE_SCHEMA = lc.RecordSchema.new(RELEASE_TYPE, "系统信息", &.{
     lc.Field.new("key", "英文名称", .text).asKey(),
     lc.Field.new("field_value", "值", .text),
     lc.Field.new("source", "源文件", .path),
-}).withTitle("{key}");
+}).withIcon(@embedFile("icons/system.svg")).withTitle("{key}");
 ```
 
 ```zig
@@ -90,6 +91,10 @@ try run.record(RELEASE_TYPE, &.{
 
 - `key` 字段组成记录身份；`withTitle("{key}")` 用字段值渲染标题。不写 `title`
   时，键字段用 ` · ` 连接。
+- `withIcon(...)` 是结果项的图标，**每个记录类型都必须带**（宿主拒载缺图标的插件）：
+  `src/icons/` 下的 SVG 用 `@embedFile("icons/<名字>.svg")` 编进库；插件自身的图标写在
+  `lc.Plugin{ .icon = @embedFile("icons/<名字>.svg") }`。新建插件时可以从 `lc.icons`
+  调色板借一张图形作为起点。
 - 字段类型（`kind`）决定存储、显示、排序与检索：`text`、`int`、`float`、
   `boolean`、`timestamp`、`size`、`duration`、`path`、`hash`、`ip`、
   `enumeration`、`list`、`json`。
@@ -123,7 +128,7 @@ try run.record(RELEASE_TYPE, &.{
 ```toml
 id = "com.wxjzc.zigtemplate"     # 与 PLUGIN_ID 一致
 name = "模板"
-version = "0.2.0"
+version = "0.3.0"
 description = "模板插件：从 Linux 的 os-release 提取系统标识，作为新插件的起点"  # 缺省无；locales 的 plugin.description 翻译
 publisher = "WXjzcccc"            # 发布者
 license = "MIT"                   # 许可证的 SPDX 表达式
@@ -173,14 +178,14 @@ defer table.destroy(table.instance);
 `zig build package` 产出两个东西：
 
 ```text
-zig-out/com.wxjzc.zigtemplate-0.2.0-windows-x64/          # 暂存的包目录
+zig-out/com.wxjzc.zigtemplate-0.3.0-windows-x64/          # 暂存的包目录
 ├── plugin.toml
 ├── zigtemplate.dll
 ├── schema.json
 ├── README.md
 ├── build.json            # 插件 id、版本、协议、平台、库名、构建时间
 └── SHA256SUMS.txt        # 每个文件的 SHA-256（sha256sum -c 格式）
-zig-out/com.wxjzc.zigtemplate-0.2.0-windows-x64.lcpkg     # 上面目录的 ZIP
+zig-out/com.wxjzc.zigtemplate-0.3.0-windows-x64.lcpkg     # 上面目录的 ZIP
 ```
 
 - 平台标签来自构建目标：`windows-x64`、`linux-x64`、`linux-arm64`、

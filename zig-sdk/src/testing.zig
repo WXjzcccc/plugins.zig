@@ -623,6 +623,7 @@ fn statusCode(status: i32) []const u8 {
 
 const testing = std.testing;
 
+const icon = @import("icon.zig");
 const run_mod = @import("run.zig");
 const schema = @import("schema.zig");
 const host_mod = @import("host.zig");
@@ -633,7 +634,7 @@ const value = @import("value.zig");
 const RELEASE_SCHEMA = schema.RecordSchema.new("demo.release", "系统信息", &.{
     schema.Field.new("key", "英文名称", .text).asKey(),
     schema.Field.new("value", "值", .text),
-});
+}).withIcon(icon.EXAMPLE_ICON);
 
 const Fixture = struct {
     fn analyze(run: *const run_mod.Run) sdk.Error!void {
@@ -687,6 +688,7 @@ const Fixture = struct {
 
     const plugin = plugin_mod.Plugin{
         .id = "com.example.testing",
+        .icon = icon.EXAMPLE_ICON,
         .records = &.{RELEASE_SCHEMA},
         .analyzers = &.{plugin_mod.analyzer("release", analyze)},
     };
@@ -707,7 +709,14 @@ test "a stub drives the handshake and a run.start end to end" {
     const hello = try describe(arena, &table);
     try testing.expectEqual(@as(u64, protocol.VERSION), hello.getUint("protocol").?);
     try testing.expectEqualStrings("com.example.testing", hello.getString("plugin").?);
-    try testing.expectEqualStrings("0.2.0", hello.getString("sdk").?);
+    try testing.expectEqualStrings("0.3.0", hello.getString("sdk").?);
+    // The plugin's own icon travels with the hello; record icons travel with
+    // their schemas.
+    try testing.expectEqualStrings(icon.EXAMPLE_ICON, hello.getString("icon").?);
+    try testing.expectEqualStrings(
+        icon.EXAMPLE_ICON,
+        hello.get("records").?.array[1].getString("icon").?,
+    );
     try testing.expectEqualStrings("release", hello.get("analyzers").?.array[0].string);
     try testing.expectEqualStrings("demo.release", hello.get("records").?.array[1].getString("type").?);
 
@@ -811,7 +820,7 @@ const SNAPSHOT_SCHEMA = schema.RecordSchema.new("demo.snapshot", "快照", &.{
     schema.Field.new("uid", "UID", .int),
     schema.Field.new("flags", "标记", .json),
     schema.Field.new("note", "备注", .text),
-});
+}).withIcon(icon.EXAMPLE_ICON);
 
 const SnapshotFixture = struct {
     fn analyze(run: *const run_mod.Run) sdk.Error!void {
@@ -849,6 +858,7 @@ const SnapshotFixture = struct {
 
     const plugin = plugin_mod.Plugin{
         .id = "com.example.snapshot",
+        .icon = icon.EXAMPLE_ICON,
         .records = &.{SNAPSHOT_SCHEMA},
         .analyzers = &.{plugin_mod.analyzer("snapshot", analyze)},
     };

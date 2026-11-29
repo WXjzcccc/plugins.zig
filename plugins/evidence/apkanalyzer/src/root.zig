@@ -1,4 +1,4 @@
-//! LovelyCarve APK analyzer plugin (LPP v2, SDK 0.2.0).
+//! LovelyCarve APK analyzer plugin (LPP v2, SDK 0.3.0).
 //!
 //! Two analyzers over one parser core:
 //!
@@ -26,6 +26,7 @@ pub const FILE_ANALYZER = "apkfile";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/app.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),

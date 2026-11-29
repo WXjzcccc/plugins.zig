@@ -115,6 +115,8 @@ priority = 100
   "type": "linux.login",
   "label": "登录记录",
   "title": "{user} @ {terminal}",
+  "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">…</svg>",
+  "group": "user",
   "fields": [
     { "id": "user", "label": "用户", "kind": "text", "key": true },
     { "id": "terminal", "label": "终端", "kind": "text" },
@@ -128,7 +130,12 @@ priority = 100
 - `type` 是带命名空间的小写标识（`linux.login`）；一个插件最多 256 种记录类型，每种最多 128 个字段。
 - 字段类型（`kind`）决定存储、显示、排序与检索：`text`、`int`、`float`、`bool`、`timestamp`、`size`（字节数）、`duration`（秒）、`path`、`hash`、`ip`、`enum`、`list`（文本列表）、`json`。文本类值最长 256 KiB，`list` 最多 4096 项，`json` 最深 8 层、4096 个条目。
 - `key` 字段组成记录身份与缺省标题；`title` 是基于字段 id 的标题模板；`hidden` 字段只在详情中显示；`category` 覆盖结果项的分类。
+- `icon` 是结果项的图标：库内嵌的 SVG 文档，每个注册的记录类型都必须带一个（见下文图标要求）。
 - `timestamp` 值为 RFC 3339。带时区偏移的时间可设 `timeline` 角色（`login`、`modified` 等），并投影到案件时间线；没有偏移的本地时间（时区未知）照常存储、显示与排序，但不进入全局时间线，避免被当作 UTC。
+
+### 图标
+
+每个插件自带一个图标（`plugin.hello` 的 `icon`），每个注册的记录类型也各带一个（结构的 `icon`）。图标是编译进库的 SVG 文档（不随包分发成文件），宿主按图片渲染，因此校验只放行按图片渲染得出来的文档：唯一根元素 `<svg>`，必须带 `xmlns="http://www.w3.org/2000/svg"` 与数值为正的四元 `viewBox`，最大 32 KiB、最多 512 个元素、最深 32 层；不得包含 `script`、`style`、`image`、`foreignObject`、链接、媒体与动画元素；属性里不能有事件处理器（`on*`）、`currentColor`（图片里没有可继承的颜色）、外部引用（`href` 与 `url()` 只能指向本文档的 `#id`）、`@import` 或 `javascript:`；不含 DTD 与自定义实体。宿主在每次握手时用同一组规则复核，缺图标的库或包会被拒绝。
 
 宿主为每种记录类型建一张类型化的表（时间戳另有排序列），按字段类型排序与检索；结构随结果一起保存，插件卸载后结果仍可读。
 
@@ -142,6 +149,15 @@ Rust SDK 使用 `schema.properties(PropertyLayout::new("value").label("name").se
 
 展示声明随结构保存到结果库，插件卸载后仍可用。已安装插件的新展示声明只在旧结果的可见字段 id 与类型
 完全兼容时用于阅读，不重写已有记录。用户可以切换阅读方式；切换不会改变排序、检索、分页或导出内容。
+
+另有三类展示角色，都可省略，省略时序列化与结构哈希不变：
+
+- `messages` 把记录显示为对话气泡：`body`（`text`）是正文，`time`（`timestamp`）、`sender`（`text` 或 `enum`）
+  与 `outgoing`（`bool`，可为隐藏字段）分别给出时间、发送者与方向；除 `outgoing` 外的角色必须是可见字段，
+  且每个字段只能担任一个角色。
+- `group` 指定一个字段把结果项拆成结果树的子项；只接受分类性质的字段（`text`、`enum`、`bool`、`int`、
+  `path`、`ip`、`hash`），不收时间、大小、浮点、列表与 `json`。
+- `deleted` 指定一个 `bool` 字段：为真的记录是从检材中恢复出的已删除对象，结果树计数、表格标记。
 
 库在 `plugin.hello` 中报告自己实现的分析器、文件系统和记录结构，以及结构哈希 `schema_hash`（`fnv1a64:` 前缀）。插件构建（`just build-plugins`）运行 `lc-plugin-host --describe --library <库>`，把这份信息写成包内的 `schema.json`：界面在首次运行前就能显示记录类型与列，每次握手也用它核对库——库的分析器与清单不符、结构与 `schema.json` 不一致或哈希不匹配时，启动失败并提示重新构建插件包。
 
@@ -183,7 +199,7 @@ LovelyCarve 以 `lc-plugin-host --library <库>` 启动加载器（在程序目�
 - 读写循环在等待回复期间保持运行，插件处理宿主请求时可以继续调用宿主；
 - 宿主最多 256 个待回复的出站请求，同时处理最多 16 个插件 → 宿主请求。版本、ID 奇偶、重复 ID、超大帧或意外消息会关闭连接并让待回复调用失败。超过帧上限的回复返回 `RESOURCE_LIMIT`。
 
-加载器的第一条消息是奇数 ID 的 `plugin.hello`（库的 `describe` 输出：协议版本、插件 ID、SDK 版本、分析器、文件系统、记录结构与结构哈希）。宿主核对清单与 `schema.json` 后回复 `{protocol: 2, host, version}`；协议不符、ID 不符、分析器或文件系统缺失、结构不一致都会结束启动。握手必须在 5 秒内完成。
+加载器的第一条消息是奇数 ID 的 `plugin.hello`（库的 `describe` 输出：协议版本、插件 ID、SDK 版本、插件图标、分析器、文件系统、记录结构与结构哈希）。宿主核对清单与 `schema.json` 后回复 `{protocol: 2, host, version}`；协议不符、ID 不符、分析器或文件系统缺失、缺图标、结构不一致都会结束启动。握手必须在 5 秒内完成。
 
 ## 分析运行
 

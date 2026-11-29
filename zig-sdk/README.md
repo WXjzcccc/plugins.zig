@@ -91,11 +91,12 @@ const std = @import("std");
 const lc = @import("lovelycarve");
 
 /// 记录类型：分析结果里每一行都按这份结构校验、存储与显示。
+/// `withIcon` 是必填的：宿主拒绝缺图标的记录类型。
 pub const RELEASE_SCHEMA = lc.RecordSchema.new("myplugin.release", "系统信息", &.{
     lc.Field.new("key", "英文名称", .text).asKey(),
     lc.Field.new("field_value", "值", .text),
     lc.Field.new("source", "源文件", .path),
-});
+}).withIcon(@embedFile("icons/system.svg"));
 
 fn analyze(run: *const lc.Run) lc.Error!void {
     const view = try run.requireView();
@@ -111,6 +112,7 @@ fn analyze(run: *const lc.Run) lc.Error!void {
 
 pub const plugin = lc.Plugin{
     .id = "com.example.myplugin",            // 必须与 plugin.toml 的 id 一致
+    .icon = @embedFile("icons/plugin.svg"),  // 插件图标，也是必填
     .records = &.{RELEASE_SCHEMA},           // 会发出的每一种记录类型
     .analyzers = &.{lc.analyzer("osrelease", analyze)},
 };
@@ -123,7 +125,8 @@ comptime {
 
 `lc.Plugin` 的硬约束（宿主会因此拒绝加载）：`id` 必须与 `plugin.toml` 一致；
 `plugin.toml` 里声明的每个 `[[analyzer]]` 必须在这里注册；发出的每种记录类型必须在
-`records` 里声明，且编码结果要与包内的 `schema.json` 一致（按 `schema_hash` 比对）。
+`records` 里声明，且编码结果要与包内的 `schema.json` 一致（按 `schema_hash` 比对）；
+`.icon` 与每条记录类型的 `withIcon` 都必须有真正能渲染的 SVG 图标。
 
 ---
 
@@ -198,6 +201,16 @@ pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
   时区未知的本地时间照常存储与排序，但不进全局时间线。
 - 纵向属性视图用 `withProperties(PropertyLayout.new("value").withLabel("name"))`，
   每个可见字段必须且只能分配一个角色。
+- `withMessages(MessageLayout.new("content").withTime("time").withSender("number").withOutgoing("sent"))`
+  把记录显示为对话气泡：正文是 `text`，时间是 `timestamp`，发送者是 `text` / `enum`，方向是 `bool`
+  （方向可以是隐藏字段，其余角色必须可见且每个字段只用一次）。
+- `withGroup("user")` 用一个字段把结果项拆成结果树的子项（只收 `text` / `enum` / `bool` / `int` /
+  `path` / `ip` / `hash`）；`withDeleted("removed")` 指定一个 `bool` 字段标记从检材恢复的已删除记录。
+- `withIcon(svg)` 是结果项的图标，**每个注册的记录类型都必须带**（宿主拒载缺失图标的插件）。
+  插件在自己的 `src/icons/` 放 SVG 文件，用 `@embedFile("icons/<名字>.svg")` 编进库里
+  （`src/plugin/` 下的文件写成 `@embedFile("../icons/<名字>.svg")`）；新建插件时可以从
+  `lc.icons` 调色板取一张图形作为起点。图标的要求见协议文档“图标”，本地先用
+  `lc.icon.validate` 自查。
 - 上限：一个插件最多 256 种记录类型，每种最多 128 个字段；文本 256 KiB，`list` 4096 项。
 
 记录值按字段顺序**位置传参**：
@@ -621,7 +634,7 @@ Zig 版按同样的协议和宿主方法实现，接口按 Zig 的习惯做了�
 | `#[derive(Record)]` | `lc.RecordSchema.new(...)` + 位置值 | 没有宏；值按字段顺序传 |
 | `Run::record(&T)` | `run.record(type, values)` | `Emit` 链式 API 相同 |
 | `Result<T>` / `Error{code,message}` | `lc.Error` + 线程本地 fault 槽 | Zig 的 error 不能带载荷 |
-| `Plugin::new(id).record::<T>().analyzer(id, f)` | `lc.Plugin{ .id, .records, .analyzers }` | 能力由字段推导 |
+| `Plugin::new(id).record::<T>().analyzer(id, f)` | `lc.Plugin{ .id, .icon, .records, .analyzers }` | 能力由字段推导；`icon` 与每条记录类型的 `withIcon` 都是必填 |
 | `export_plugin!` 宏 | `comptime { lc.exportPlugin(@This()); }` | 导出同一个符号 |
 | `Timestamp`（`String`） | `Timestamp`（`[40]u8`，无分配器） | `asStr()` 取字符串 |
 | `view.read_text` 返回 `Option<String>` | `readText` 返回 `Error!?[]const u8` | 不存在时是 `null` |

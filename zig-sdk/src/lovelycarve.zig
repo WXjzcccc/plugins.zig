@@ -54,11 +54,18 @@ pub const text = @import("text.zig");
 /// LPP v2 method names, limits and payload types (`run.start`, `file.*`, ...).
 pub const protocol = @import("protocol.zig");
 
+/// Icon checks: the SVG documents a plugin and its record types carry.
+pub const icon = @import("icon.zig");
+
+/// A palette of record-type icons (`icons.user`, `icons.network`, ...).
+pub const icons = @import("icons.zig");
+
 /// Record schemas: the typed shape of what an analyzer emits.
 pub const schema = @import("schema.zig");
 pub const Field = schema.Field;
 pub const FieldKind = schema.FieldKind;
 pub const PropertyLayout = schema.PropertyLayout;
+pub const MessageLayout = schema.MessageLayout;
 pub const RecordSchema = schema.RecordSchema;
 
 /// Records and their values: timestamps, severities, sources, dynamic records.
@@ -146,6 +153,8 @@ test {
     _ = text;
     _ = protocol;
     _ = schema;
+    _ = icon;
+    _ = icons;
     _ = record;
     _ = glob;
     _ = host;

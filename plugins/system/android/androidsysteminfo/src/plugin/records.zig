@@ -37,7 +37,7 @@ pub const GNSS_TYPE = NS ++ ".gnss";
 pub const DEVICE = lc.RecordSchema.new(DEVICE_TYPE, "系统属性", &.{
     lc.Field.new("item", "属性", .text).asKey(),
     lc.Field.new("field_value", "值", .text),
-}).withTitle("{item}").withProperties(lc.schema.PropertyLayout.new("field_value").withLabel("item"));
+}).withIcon(@embedFile("../icons/device.svg")).withTitle("{item}").withProperties(lc.schema.PropertyLayout.new("field_value").withLabel("item"));
 
 /// One recorded boot. Keyed by the dropbox entry's timestamp (boot
 /// completion); the last-header fallback has no time and only appears when
@@ -47,7 +47,7 @@ pub const BOOT = lc.RecordSchema.new(BOOT_TYPE, "开机记录", &.{
     lc.Field.new("build", "系统版本", .text),
     lc.Field.new("kernel", "内核版本", .text),
     lc.Field.new("previous", "历史开机", .boolean),
-});
+}).withIcon(@embedFile("../icons/time.svg"));
 
 /// One Android user of the device (`/data/system/users/*.xml`).
 pub const USER = lc.RecordSchema.new(USER_TYPE, "设备用户", &.{
@@ -57,7 +57,7 @@ pub const USER = lc.RecordSchema.new(USER_TYPE, "设备用户", &.{
     lc.Field.new("flags", "标志位", .int),
     lc.Field.new("created", "创建时间", .timestamp),
     lc.Field.new("last_logged_in", "最后登录时间", .timestamp),
-}).withTitle("用户 {serial_number}");
+}).withIcon(@embedFile("../icons/user.svg")).withTitle("用户 {serial_number}");
 
 /// One logcat line of the boot log. Keyed by the line number inside the
 /// file: one run covers one file, and the system source points at it. The
@@ -79,7 +79,7 @@ pub const LOG = lc.RecordSchema.new(LOG_TYPE, "运行日志", &.{
     lc.Field.new("tid", "线程 ID", .int),
     lc.Field.new("tag", "标签", .text),
     lc.Field.new("message", "内容", .text),
-}).withTitle("{tag}: {message}");
+}).withIcon(@embedFile("../icons/log.svg")).withTitle("{tag}: {message}");
 
 /// One system event file: a DropBox entry (wtf/恢复日志等) or an ANR trace.
 /// Keyed by the file path: the file is the event.
@@ -90,7 +90,7 @@ pub const ENTRY = lc.RecordSchema.new(ENTRY_TYPE, "系统事件", &.{
     lc.Field.new("process", "进程", .text),
     lc.Field.new("subject", "主题", .text),
     lc.Field.new("abi", "ABI", .text),
-}).withTitle("{kind} {process}");
+}).withIcon(@embedFile("../icons/log.svg")).withTitle("{kind} {process}");
 
 /// One installed package (from packages.xml, enriched by packages.list).
 pub const APP = lc.RecordSchema.new(APP_TYPE, "应用列表", &.{
@@ -110,14 +110,14 @@ pub const APP = lc.RecordSchema.new(APP_TYPE, "应用列表", &.{
     lc.Field.new("orphaned", "残留记录", .boolean),
     lc.Field.new("first_install", "首次安装时间", .timestamp),
     lc.Field.new("last_update", "最后更新时间", .timestamp),
-}).withTitle("{package}");
+}).withIcon(@embedFile("../icons/app.svg")).withTitle("{package}");
 
 /// One runtime permission granted to a package (packages.xml `<perms>`).
 pub const PERMISSION = lc.RecordSchema.new(PERMISSION_TYPE, "授权权限", &.{
     lc.Field.new("package", "包名", .text).asKey(),
     lc.Field.new("permission", "权限", .text).asKey(),
     lc.Field.new("granted", "已授权", .boolean),
-}).withTitle("{package} {permission}");
+}).withIcon(@embedFile("../icons/shield.svg")).withTitle("{package} {permission}");
 
 /// One saved Wi-Fi network. The preshared key is stored in clear text by
 /// Android; it lands in this table like every other field.
@@ -133,7 +133,7 @@ pub const WIFI = lc.RecordSchema.new(WIFI_TYPE, "Wi-Fi 网络", &.{
     lc.Field.new("last_disconnected", "最后断开时间", .timestamp),
     lc.Field.new("creator", "创建者", .text),
     lc.Field.new("gateway_mac", "网关 MAC", .text),
-}).withTitle("{ssid}");
+}).withIcon(@embedFile("../icons/network.svg")).withTitle("{ssid}");
 
 /// The hotspot (SoftAp) configuration of the device.
 pub const SOFTAP = lc.RecordSchema.new(SOFTAP_TYPE, "热点配置", &.{
@@ -142,7 +142,7 @@ pub const SOFTAP = lc.RecordSchema.new(SOFTAP_TYPE, "热点配置", &.{
     lc.Field.new("passphrase", "热点密码", .text),
     lc.Field.new("hidden", "隐藏网络", .boolean),
     lc.Field.new("auto_shutdown", "空闲自动关闭", .boolean),
-}).withTitle("{ssid}");
+}).withIcon(@embedFile("../icons/network.svg")).withTitle("{ssid}");
 
 /// The local Bluetooth adapter or one paired remote device.
 pub const BLUETOOTH = lc.RecordSchema.new(BLUETOOTH_TYPE, "蓝牙记录", &.{
@@ -157,7 +157,7 @@ pub const BLUETOOTH = lc.RecordSchema.new(BLUETOOTH_TYPE, "蓝牙记录", &.{
     lc.Field.new("dhk", "DHK", .hash),
     lc.Field.new("er", "ER", .hash),
     lc.Field.new("link_key", "链路密钥", .hash),
-}).withTitle("{name} ({address})");
+}).withIcon(@embedFile("../icons/bluetooth.svg")).withTitle("{name} ({address})");
 
 /// One ADB authorization key (permanent or temporary). Keyed by the SHA-256
 /// of the key text: the key content is the identity, and the digest is far
@@ -170,13 +170,13 @@ pub const ADBKEY = lc.RecordSchema.new(ADBKEY_TYPE, "ADB 授权密钥", &.{
         .{ .id = "temporary", .label = "临时授权" },
     }),
     lc.Field.new("last_connection", "最后连接时间", .timestamp),
-}).withTitle("{user_host}");
+}).withIcon(@embedFile("../icons/credential.svg")).withTitle("{user_host}");
 
 /// One tethered-AP BSSID recorded by the ADB temp key store.
 pub const BSSID_RECORD = lc.RecordSchema.new(BSSID_TYPE, "连接热点 MAC", &.{
     lc.Field.new("bssid", "BSSID", .text).asKey(),
     lc.Field.new("source", "来源", .text),
-}).withTitle("{bssid}");
+}).withIcon(@embedFile("../icons/network.svg")).withTitle("{bssid}");
 
 /// One system account of the AccountManager (accounts_ce.db). The password
 /// column is part of the evidence and stored as-is.
@@ -184,7 +184,7 @@ pub const ACCOUNT = lc.RecordSchema.new(ACCOUNT_TYPE, "系统账号", &.{
     lc.Field.new("name", "账号", .text).asKey(),
     lc.Field.new("type", "账号类型", .text).asKey(),
     lc.Field.new("password", "口令", .text),
-}).withTitle("{name}");
+}).withIcon(@embedFile("../icons/user.svg")).withTitle("{name}");
 
 /// One GNSS positioning session (gnssCollectData.db).
 pub const GNSS = lc.RecordSchema.new(GNSS_TYPE, "GNSS 记录", &.{
@@ -200,7 +200,7 @@ pub const GNSS = lc.RecordSchema.new(GNSS_TYPE, "GNSS 记录", &.{
     lc.Field.new("l1_cn0", "L1 载噪比", .float),
     lc.Field.new("l5_cn0", "L5 载噪比", .float),
     lc.Field.new("b1_cn0", "B1 载噪比", .float),
-}).withTitle("GNSS 会话 {session_id}");
+}).withIcon(@embedFile("../icons/location.svg")).withTitle("GNSS 会话 {session_id}");
 
 /// Every record type the analyzer emits, in registration order.
 pub const all = [_]lc.RecordSchema{

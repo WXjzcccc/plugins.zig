@@ -15,7 +15,7 @@ pub const PASSWORD = lc.RecordSchema.new(PASSWORD_TYPE, "MobaXterm 密码", &.{
     lc.Field.new("account_host", "连接账户与地址", .text).asKey(),
     lc.Field.new("protocol", "协议", .text),
     lc.Field.new("password", "保存的密码", .text),
-}).withTitle("{account_host}");
+}).withIcon(@embedFile("../icons/credential.svg")).withTitle("{account_host}");
 
 /// One named credential from a `C` value.
 pub const CREDENTIAL = lc.RecordSchema.new(CREDENTIAL_TYPE, "MobaXterm 凭据", &.{
@@ -23,7 +23,7 @@ pub const CREDENTIAL = lc.RecordSchema.new(CREDENTIAL_TYPE, "MobaXterm 凭据", 
     lc.Field.new("name", "凭据名", .text).asKey(),
     lc.Field.new("username", "用户名", .text),
     lc.Field.new("password", "保存的密码", .text),
-}).withTitle("{name}");
+}).withIcon(@embedFile("../icons/credential.svg")).withTitle("{name}");
 
 /// Every record type the analyzers emit, in registration order.
 pub const all = [_]lc.RecordSchema{

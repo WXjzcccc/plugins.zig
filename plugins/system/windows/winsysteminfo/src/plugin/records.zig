@@ -21,7 +21,7 @@ pub const BROWSER_TYPE = NS ++ ".browser";
 pub const SYSTEM = lc.RecordSchema.new(SYSTEM_TYPE, "系统信息", &.{
     lc.Field.new("item", "条目", .text).asKey(),
     lc.Field.new("field_value", "值", .text),
-}).withTitle("{item}");
+}).withIcon(@embedFile("../icons/system.svg")).withTitle("{item}");
 
 /// One row per TCP/IP interface of the current control set.
 pub const NETWORK = lc.RecordSchema.new(NETWORK_TYPE, "网卡信息", &.{
@@ -37,7 +37,7 @@ pub const NETWORK = lc.RecordSchema.new(NETWORK_TYPE, "网卡信息", &.{
     lc.Field.new("dhcp_server", "DHCP服务地址", .text),
     lc.Field.new("lease_obtained", "租赁时间", .timestamp),
     lc.Field.new("lease_expires", "过期时间", .timestamp),
-});
+}).withIcon(@embedFile("../icons/network.svg"));
 
 /// One row per SAM user account.
 pub const USER = lc.RecordSchema.new(USER_TYPE, "用户信息", &.{
@@ -53,7 +53,7 @@ pub const USER = lc.RecordSchema.new(USER_TYPE, "用户信息", &.{
     lc.Field.new("failed_logon_count", "登录失败次数", .int),
     lc.Field.new("user_attribute", "用户属性", .int),
     lc.Field.new("rid", "RID", .text),
-});
+}).withIcon(@embedFile("../icons/user.svg"));
 
 /// One row per user hive with an HTTP association. The hive path is part of
 /// the record identity: one run covers several user hives and the ProgId
@@ -61,7 +61,7 @@ pub const USER = lc.RecordSchema.new(USER_TYPE, "用户信息", &.{
 pub const BROWSER = lc.RecordSchema.new(BROWSER_TYPE, "默认浏览器", &.{
     lc.Field.new("hive", "用户配置单元", .path).asKey(),
     lc.Field.new("progid", "ProgId", .text),
-}).withTitle("{progid}");
+}).withIcon(@embedFile("../icons/app.svg")).withTitle("{progid}");
 
 /// Every record type the analyzer emits, in registration order.
 pub const all = [_]lc.RecordSchema{

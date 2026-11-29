@@ -1,4 +1,4 @@
-//! LovelyCarve MobaXterm analyzer plugin (LPP v2, SDK 0.2.0).
+//! LovelyCarve MobaXterm analyzer plugin (LPP v2, SDK 0.3.0).
 //!
 //! Port of the registry part of ForensicsTool's MobaXterm extraction: the
 //! saved session passwords (`P` values) and named credentials (`C` values)
@@ -22,6 +22,7 @@ pub const FILE_ANALYZER = "mobafile";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/credential.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),

@@ -1,6 +1,6 @@
 .{
     .name = .zigtemplate,
-    .version = "0.2.0",
+    .version = "0.3.0",
     // Zig 0.17 requires a fingerprint and derives it from the package name; if
     // you rename the package, take the value the compiler suggests.
     .fingerprint = 0x90b8b8a6699c58b2,

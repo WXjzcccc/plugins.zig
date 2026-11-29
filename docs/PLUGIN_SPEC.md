@@ -63,6 +63,13 @@ plugins/
 7. **文档**：每个插件一份 README——分析器表、记录表、选项表、构建与验证命令、与参考实现（如有）的差异；协议机制链接到 PLUGIN_PROTOCOL.md，不重复抄写。
 8. **依赖**：只用 `zig-sdk` 与 `libs/` 下的共享库；新增共享库进 `libs/`（优先 git submodule 引入）并在根 `build.zig.zon` 登记，同时更新根 `build.zig` 的插件表开关。
 9. **文案**：记录标签、运行摘要、告警消息以简体中文为默认；代码与注释使用英文。
+10. **图标**：插件自带一个图标，每个注册的记录类型再各带一个，缺一个都会被宿主拒载。图标是插件目录
+    `src/icons/` 下的 SVG 文件，用 `@embedFile` 编进库：插件图标写在 `lc.Plugin{ .icon = ... }`，
+    记录类型写在 `withIcon(...)`（`src/plugin/` 下的文件写成 `@embedFile("../icons/<名字>.svg")`）。
+    文件名用图形含义命名（`user.svg`、`network.svg`、`database.svg` …），同一概念在全仓库用同一个
+    图形与文件（用户恒为 `user.svg`，凭据恒为 `credential.svg`），不拿图标表达颜色以外的状态；
+    新建插件可以从 `lc.icons` 调色板借一张图形作为起点。SVG 的硬要求（一个 `<svg>` 根、`xmlns`
+    与 `viewBox`、32 KiB 上限、禁用脚本/样式/图片/动画/外部引用与 `currentColor`）见协议文档“图标”。
 
 ## 五、日志
 
@@ -94,6 +101,7 @@ LovelyCarve 日志与 `logs/plugins/<插件 ID>.log`，插件 stderr 同样入�
 ## 六、提交前 checklist
 
 - [ ] 目录位置符合第一节，目录名与 ID 一致
+- [ ] 插件与每个记录类型都带图标（`src/icons/*.svg` + `icon` / `withIcon`），同类概念用同一张图形
 - [ ] 记录没有多余的"来源"列；每条记录 `.from(&file)`；例外已在 README 说明
 - [ ] 版本号按第三节调整，`plugin.toml` 与 `build.zig.zon` 一致
 - [ ] 日志四类信息齐全（路径、节点、结果、异常），级别与粒度符合第五节

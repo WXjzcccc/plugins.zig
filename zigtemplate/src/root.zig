@@ -59,7 +59,7 @@ const RELEASE_SCHEMA = lc.RecordSchema.new(RELEASE_TYPE, "系统信息", &.{
     lc.Field.new("key", "英文名称", .text).asKey(),
     lc.Field.new("field_value", "值", .text),
     lc.Field.new("source", "源文件", .path),
-}).withTitle("{key}");
+}).withIcon(@embedFile("icons/system.svg")).withTitle("{key}");
 
 // -------------------------------------------------------------------- plugin
 
@@ -68,6 +68,7 @@ const RELEASE_SCHEMA = lc.RecordSchema.new(RELEASE_TYPE, "系统信息", &.{
 /// match `analyzers`; the exported `schema.json` must match `records`.
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/template.svg"),
     .records = &.{RELEASE_SCHEMA},
     .analyzers = &.{lc.analyzer(ANALYZER_ID, analyze)},
 };

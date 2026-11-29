@@ -13,6 +13,7 @@
 
 const std = @import("std");
 
+const icon = @import("icon.zig");
 const sdk = @import("error.zig");
 const wire = @import("wire.zig");
 
@@ -152,6 +153,72 @@ pub const Field = struct {
     }
 };
 
+/// A conversation: each record is one message bubble. `body` is the message
+/// text; the time, the sender and the direction head the bubble when declared.
+/// Visible fields without a role are shown under the bubble, so the view loses
+/// no data.
+pub const MessageLayout = struct {
+    /// The message text (a `text` field).
+    body: []const u8,
+    /// When the message was sent or received (a `timestamp` field).
+    time: ?[]const u8 = null,
+    /// Who sent it: a number, an account or a name (a `text` or `enum` field).
+    sender: ?[]const u8 = null,
+    /// True for messages the evidence's owner sent (a `boolean` field); they
+    /// sit on the other side of the conversation.
+    outgoing: ?[]const u8 = null,
+
+    pub fn new(body: []const u8) MessageLayout {
+        return .{ .body = body };
+    }
+
+    pub fn withTime(self: MessageLayout, time: []const u8) MessageLayout {
+        var layout = self;
+        layout.time = time;
+        return layout;
+    }
+
+    pub fn withSender(self: MessageLayout, sender: []const u8) MessageLayout {
+        var layout = self;
+        layout.sender = sender;
+        return layout;
+    }
+
+    pub fn withOutgoing(self: MessageLayout, outgoing: []const u8) MessageLayout {
+        var layout = self;
+        layout.outgoing = outgoing;
+        return layout;
+    }
+
+    /// Names a visible field of the right kind once; the direction may be a
+    /// hidden flag.
+    fn valid(self: MessageLayout, fields: []const Field) bool {
+        const roles = [_]struct { id: ?[]const u8, kinds: []const FieldKind, hidden: bool }{
+            .{ .id = self.body, .kinds = &.{.text}, .hidden = false },
+            .{ .id = self.time, .kinds = &.{.timestamp}, .hidden = false },
+            .{ .id = self.sender, .kinds = &.{ .text, .enumeration }, .hidden = false },
+            .{ .id = self.outgoing, .kinds = &.{.boolean}, .hidden = true },
+        };
+        var used: [MAX_FIELDS]bool = @splat(false);
+        for (roles) |role| {
+            const id = role.id orelse continue;
+            const index = for (fields, 0..) |field, position| {
+                if (std.mem.eql(u8, field.id, id)) break position;
+            } else return false;
+            const field = fields[index];
+            if (!role.hidden and field.hidden) return false;
+            var kind_ok = false;
+            for (role.kinds) |kind| {
+                if (field.kind == kind) kind_ok = true;
+            }
+            if (!kind_ok) return false;
+            if (used[index]) return false;
+            used[index] = true;
+        }
+        return true;
+    }
+};
+
 /// A vertical property list instead of the default record table. Each record
 /// contributes one named value; optional secondary text (for example an
 /// original key) sits below its label. Every visible field must have exactly
@@ -189,8 +256,20 @@ pub const RecordSchema = struct {
     title: ?[]const u8 = null,
     /// Display group of the result item; the analyzer category when absent.
     category: ?[]const u8 = null,
+    /// The result item's icon: an SVG document embedded in the library (see
+    /// [icon]). Every record type a plugin registers carries one; the field is
+    /// optional so a schema without one still validates on its own.
+    icon: ?[]const u8 = null,
     /// A vertical list of properties instead of the default record table.
     properties: ?PropertyLayout = null,
+    /// A conversation of message bubbles instead of the default record table.
+    messages: ?MessageLayout = null,
+    /// A field whose values split the result item into sub-items of the result
+    /// tree (a mail folder, a calendar, an account).
+    group: ?[]const u8 = null,
+    /// A `boolean` field that is true for records recovered as deleted; the
+    /// result tree counts them and the table marks them.
+    deleted: ?[]const u8 = null,
     fields: []const Field,
 
     pub fn new(record_type: []const u8, label: []const u8, fields: []const Field) RecordSchema {
@@ -212,6 +291,36 @@ pub const RecordSchema = struct {
     pub fn withProperties(self: RecordSchema, layout: PropertyLayout) RecordSchema {
         var schema = self;
         schema.properties = layout;
+        return schema;
+    }
+
+    /// Sets the result item's icon, an SVG document compiled into the library
+    /// (`@embedFile("icons/<name>.svg")`); see [icon] for what the document
+    /// may contain.
+    pub fn withIcon(self: RecordSchema, svg: []const u8) RecordSchema {
+        var schema = self;
+        schema.icon = svg;
+        return schema;
+    }
+
+    /// Shows the records as a conversation ([MessageLayout]).
+    pub fn withMessages(self: RecordSchema, layout: MessageLayout) RecordSchema {
+        var schema = self;
+        schema.messages = layout;
+        return schema;
+    }
+
+    /// Splits the result item into sub-items by the values of `id`.
+    pub fn withGroup(self: RecordSchema, id: []const u8) RecordSchema {
+        var schema = self;
+        schema.group = id;
+        return schema;
+    }
+
+    /// Marks the records whose boolean field `id` is true as deleted.
+    pub fn withDeleted(self: RecordSchema, id: []const u8) RecordSchema {
+        var schema = self;
+        schema.deleted = id;
         return schema;
     }
 
@@ -255,9 +364,32 @@ pub const RecordSchema = struct {
         if (self.properties) |layout| {
             if (!self.validLayout(layout)) return error.InvalidSchema;
         }
+        if (self.icon) |svg| {
+            icon.validate(svg) catch return error.InvalidSchema;
+        }
+        if (self.messages) |layout| {
+            if (!layout.valid(self.fields)) return error.InvalidSchema;
+        }
+        if (self.group) |id| {
+            if (!self.validGroup(id)) return error.InvalidSchema;
+        }
+        if (self.deleted) |id| {
+            const index = self.fieldIndex(id) orelse return error.InvalidSchema;
+            if (self.fields[index].kind != .boolean) return error.InvalidSchema;
+        }
         if (self.title) |template| {
             if (!self.validTitle(template)) return error.InvalidSchema;
         }
+    }
+
+    /// Grouped values are categories, not measurements: no times, sizes,
+    /// fractions, lists or JSON, whose cells are not single values.
+    fn validGroup(self: RecordSchema, id: []const u8) bool {
+        const index = self.fieldIndex(id) orelse return false;
+        return switch (self.fields[index].kind) {
+            .text, .enumeration, .boolean, .int, .path, .ip, .hash => true,
+            .float, .timestamp, .size, .duration, .list, .json => false,
+        };
     }
 
     /// Each role names a visible field, once, and every visible field has a
@@ -372,6 +504,7 @@ pub const RecordSchema = struct {
         try entries.append(alloc, wire.entry("label", .{ .string = self.label }));
         if (self.title) |title| try entries.append(alloc, wire.entry("title", .{ .string = title }));
         if (self.category) |category| try entries.append(alloc, wire.entry("category", .{ .string = category }));
+        if (self.icon) |svg| try entries.append(alloc, wire.entry("icon", .{ .string = svg }));
         if (self.properties) |layout| {
             var layout_entries: std.ArrayList(wire.Entry) = .empty;
             try layout_entries.append(alloc, wire.entry("value", .{ .string = layout.value }));
@@ -379,6 +512,16 @@ pub const RecordSchema = struct {
             if (layout.secondary) |secondary| try layout_entries.append(alloc, wire.entry("secondary", .{ .string = secondary }));
             try entries.append(alloc, wire.entry("properties", try mapOf(alloc, layout_entries.items)));
         }
+        if (self.messages) |layout| {
+            var layout_entries: std.ArrayList(wire.Entry) = .empty;
+            try layout_entries.append(alloc, wire.entry("body", .{ .string = layout.body }));
+            if (layout.time) |time| try layout_entries.append(alloc, wire.entry("time", .{ .string = time }));
+            if (layout.sender) |sender| try layout_entries.append(alloc, wire.entry("sender", .{ .string = sender }));
+            if (layout.outgoing) |outgoing| try layout_entries.append(alloc, wire.entry("outgoing", .{ .string = outgoing }));
+            try entries.append(alloc, wire.entry("messages", try mapOf(alloc, layout_entries.items)));
+        }
+        if (self.group) |group| try entries.append(alloc, wire.entry("group", .{ .string = group }));
+        if (self.deleted) |deleted| try entries.append(alloc, wire.entry("deleted", .{ .string = deleted }));
         const fields = try alloc.alloc(wire.Value, self.fields.len);
         for (self.fields, 0..) |field, index| fields[index] = try fieldToValue(alloc, field);
         try entries.append(alloc, wire.entry("fields", try arrayOf(alloc, fields)));
@@ -833,4 +976,72 @@ test "invalid schemas are rejected" {
         error.InvalidSchema,
         RecordSchema.new("test.a", "标签", &fields).withTitle("{missing}").validate(),
     );
+    // Icons must be icon documents, not arbitrary markup.
+    try testing.expectError(
+        error.InvalidSchema,
+        RecordSchema.new("test.a", "标签", &fields).withIcon("<svg/>").validate(),
+    );
+    try RecordSchema.new("test.a", "标签", &fields).withIcon(icon.EXAMPLE_ICON).validate();
+}
+
+/// One message record, so the presentation roles can be exercised.
+const sms_fields = [_]Field{
+    Field.new("number", "号码", .text).asKey(),
+    Field.new("content", "内容", .text),
+    Field.new("time", "时间", .timestamp),
+    Field.new("sent", "发出", .boolean).asHidden(),
+    Field.new("folder", "文件夹", .text),
+    Field.new("removed", "已删除", .boolean).asHidden(),
+    Field.new("size", "大小", .size),
+};
+
+fn sms() RecordSchema {
+    return RecordSchema.new("test.sms", "短信", &sms_fields);
+}
+
+test "message, group and deletion roles name fields of the right kind" {
+    const layout = MessageLayout.new("content").withTime("time").withSender("number").withOutgoing("sent");
+    const schema = sms().withMessages(layout).withGroup("folder").withDeleted("removed");
+    try schema.validate();
+
+    // A hidden flag may carry the direction, but no other role.
+    for ([_]RecordSchema{
+        sms().withMessages(MessageLayout.new("missing")),
+        sms().withMessages(MessageLayout.new("time")),
+        sms().withMessages(MessageLayout.new("content").withSender("content")),
+        sms().withMessages(MessageLayout.new("content").withOutgoing("number")),
+        sms().withMessages(MessageLayout.new("content").withTime("folder")),
+        sms().withGroup("size"),
+        sms().withGroup("missing"),
+        sms().withDeleted("folder"),
+    }) |invalid| {
+        try testing.expectError(error.InvalidSchema, invalid.validate());
+    }
+}
+
+test "the presentation roles are serialized only when declared" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    const encoded = try sms().toValue(alloc);
+    for ([_][]const u8{ "icon", "messages", "group", "deleted" }) |key| {
+        try testing.expect(encoded.get(key) == null);
+    }
+
+    const described = sms()
+        .withIcon(icon.EXAMPLE_ICON)
+        .withMessages(MessageLayout.new("content").withSender("number"))
+        .withGroup("folder")
+        .withDeleted("removed");
+    try described.validate();
+    const value = try described.toValue(alloc);
+    try testing.expectEqualStrings(icon.EXAMPLE_ICON, value.getString("icon").?);
+    try testing.expectEqualStrings("folder", value.getString("group").?);
+    try testing.expectEqualStrings("removed", value.getString("deleted").?);
+    const messages = value.get("messages").?;
+    try testing.expectEqualStrings("content", messages.getString("body").?);
+    try testing.expectEqualStrings("number", messages.getString("sender").?);
+    try testing.expect(messages.get("time") == null);
+    try testing.expect(messages.get("outgoing") == null);
 }

@@ -1,4 +1,4 @@
-//! LovelyCarve Windows registry analyzer plugin (LPP v2, SDK 0.2.0).
+//! LovelyCarve Windows registry analyzer plugin (LPP v2, SDK 0.3.0).
 //!
 //! Port of ForensicsTool's registry analysis (`analyzers/winreg`): from the
 //! SYSTEM, SOFTWARE, SAM and NTUSER-class hives of an evidence item it
@@ -21,6 +21,7 @@ pub const EVIDENCE_ANALYZER = "winsysteminfoevidence";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/system.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),

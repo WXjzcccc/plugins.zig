@@ -7,6 +7,7 @@ const std = @import("std");
 const wire = @import("wire.zig");
 const value = @import("value.zig");
 const json = @import("json.zig");
+const icon = @import("icon.zig");
 const sdk = @import("error.zig");
 const schema = @import("schema.zig");
 const record = @import("record.zig");
@@ -18,7 +19,7 @@ const run_mod = @import("run.zig");
 pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Version reported in `plugin.hello` as `sdk`.
-pub const SDK_VERSION = "0.2.0";
+pub const SDK_VERSION = "0.3.0";
 
 /// One analyzer: the id its manifest declares and the function that runs it.
 ///
@@ -59,6 +60,10 @@ pub fn analyzer(id: []const u8, analyze: *const fn (*const run_mod.Run) sdk.Erro
 /// differ from the package's `schema.json` (compared by `schemaHash`).
 pub const Plugin = struct {
     id: []const u8,
+    /// The plugin's own icon, an SVG document embedded in the library (see
+    /// [icon]); [`icons`] holds the palette this repository uses. Every plugin
+    /// carries one, and so does every record type it registers.
+    icon: []const u8 = "",
     /// Record types this plugin emits. The built-in `profile.fact` type is
     /// registered automatically by [`Plugin.allRecords`].
     records: []const schema.RecordSchema = &.{},
@@ -140,6 +145,24 @@ pub const Plugin = struct {
                 }
             }
         }
+        // Icons are part of the identity: the host shows them in the plugin
+        // list and the result tree, and refuses a package without them.
+        if (std.mem.trim(u8, self.icon, " \t\r\n").len == 0) {
+            return sdk.fail("PLUGIN_INVALID", "the plugin declares no icon; give it one with Plugin.icon");
+        }
+        icon.validate(self.icon) catch return sdk.fail(
+            "PLUGIN_INVALID",
+            "the plugin icon is not an SVG document the host renders as an image",
+        );
+        for (self.records) |entry| {
+            if (entry.icon == null) {
+                return sdk.failfmt(
+                    "PLUGIN_INVALID",
+                    "record type {s} declares no icon; every record type carries one (RecordSchema.withIcon)",
+                    .{entry.record_type},
+                );
+            }
+        }
     }
 
     /// The `plugin.hello` payload: protocol version, identity, the analyzers
@@ -163,6 +186,7 @@ pub const Plugin = struct {
             value.entry("protocol", value.uint(PROTOCOL_VERSION)),
             value.entry("plugin", value.str(self.id)),
             value.entry("sdk", value.str(SDK_VERSION)),
+            value.entry("icon", value.str(self.icon)),
             value.entry("analyzers", .{ .array = analyzer_values }),
             value.entry("filesystems", .{ .array = filesystem_values }),
             value.entry("records", .{ .array = record_values }),
@@ -188,4 +212,43 @@ fn validPluginId(id: []const u8) bool {
         if (!ok) return false;
     }
     return true;
+}
+
+const testing = std.testing;
+const icons = @import("icons.zig");
+
+fn testAnalyzer(_: *const run_mod.Run) sdk.Error!void {}
+
+const USER_SCHEMA = schema.RecordSchema.new("test.user", "用户", &.{
+    schema.Field.new("name", "用户名", .text).asKey(),
+});
+
+test "icons are part of the plugin identity" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    const described = Plugin{
+        .id = "com.example.icons",
+        .icon = icons.plugin,
+        .records = &.{USER_SCHEMA.withIcon(icons.user)},
+        .analyzers = &.{analyzer("user", testAnalyzer)},
+    };
+    try described.validate(alloc);
+
+    const no_plugin_icon = Plugin{ .id = described.id, .records = described.records };
+    try testing.expectEqual(@as(sdk.Error, error.Fault), no_plugin_icon.validate(alloc));
+    try testing.expectEqualStrings("PLUGIN_INVALID", sdk.codeOf(error.Fault));
+    try testing.expect(std.mem.indexOf(u8, sdk.messageOf(error.Fault), "no icon") != null);
+    sdk.clear();
+
+    const no_record_icon = Plugin{ .id = described.id, .icon = icons.plugin, .records = &.{USER_SCHEMA} };
+    try testing.expectEqual(@as(sdk.Error, error.Fault), no_record_icon.validate(alloc));
+    try testing.expect(std.mem.indexOf(u8, sdk.messageOf(error.Fault), "test.user") != null);
+    sdk.clear();
+
+    const bad_icon = Plugin{ .id = described.id, .icon = "<svg/>", .records = described.records };
+    try testing.expectEqual(@as(sdk.Error, error.Fault), bad_icon.validate(alloc));
+    try testing.expectEqualStrings("PLUGIN_INVALID", sdk.codeOf(error.Fault));
+    sdk.clear();
 }

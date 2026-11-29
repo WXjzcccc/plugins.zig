@@ -1,4 +1,4 @@
-//! LovelyCarve UU远程 analyzer plugin (LPP v2, SDK 0.2.0).
+//! LovelyCarve UU远程 analyzer plugin (LPP v2, SDK 0.3.0).
 //!
 //! Collects the evidence NetEase UU远程 (GameViewer) leaves on a machine:
 //! the account identity with its JWT claims, the internal device
@@ -24,6 +24,7 @@ pub const FILE_ANALYZER = "uuremotefile";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/network.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),

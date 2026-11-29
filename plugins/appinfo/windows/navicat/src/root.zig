@@ -1,4 +1,4 @@
-//! LovelyCarve Navicat connection analyzer plugin (LPP v2, SDK 0.2.0).
+//! LovelyCarve Navicat connection analyzer plugin (LPP v2, SDK 0.3.0).
 //!
 //! Port of the registry part of ForensicsTool's Navicat extraction: the
 //! connection profiles (hosts, ports, users and saved passwords) that
@@ -22,6 +22,7 @@ pub const FILE_ANALYZER = "navicatfile";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/database.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),

@@ -17,6 +17,7 @@ const testing = std.testing;
 
 const test_plugin = lc.Plugin{
     .id = "org.example.winreg",
+    .icon = @embedFile("../icons/system.svg"),
     .records = &.{},
     .analyzers = &.{lc.analyzer("winregevidence", evidence)},
 };

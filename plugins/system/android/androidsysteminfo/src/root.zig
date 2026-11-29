@@ -35,6 +35,7 @@ pub const NETRECORDS_ANALYZER = "netrecords";
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .icon = @embedFile("icons/device.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer(BASEINFO_ANALYZER, analyzers.baseinfo),

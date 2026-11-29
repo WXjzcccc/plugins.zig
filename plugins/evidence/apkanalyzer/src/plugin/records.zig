@@ -63,7 +63,7 @@ pub const INFO = lc.RecordSchema.new(INFO_TYPE, "APK 信息", &.{
     lc.Field.new("protections", "加固", .list),
     lc.Field.new("frameworks", "框架", .list),
     lc.Field.new("cryptographic_verification", "签名已验签", .boolean),
-});
+}).withIcon(@embedFile("../icons/app.svg"));
 
 /// One row per manifest component.
 pub const COMPONENT = lc.RecordSchema.new(COMPONENT_TYPE, "组件", &.{
@@ -85,7 +85,7 @@ pub const COMPONENT = lc.RecordSchema.new(COMPONENT_TYPE, "组件", &.{
     lc.Field.new("label", "标签", .text),
     lc.Field.new("intent_filters", "Intent 过滤器", .json).asHidden(),
     lc.Field.new("metadata", "元数据", .json).asHidden(),
-});
+}).withIcon(@embedFile("../icons/app.svg"));
 
 /// One row per declared permission, with the catalog's risk classification.
 pub const PERMISSION = lc.RecordSchema.new(PERMISSION_TYPE, "权限", &.{
@@ -101,7 +101,7 @@ pub const PERMISSION = lc.RecordSchema.new(PERMISSION_TYPE, "权限", &.{
     lc.Field.new("uses_permission_flags", "权限标志", .int),
     lc.Field.new("display_name", "显示名称", .text),
     lc.Field.new("description", "说明", .text),
-});
+}).withIcon(@embedFile("../icons/shield.svg"));
 
 /// One row per uses-feature element.
 pub const FEATURE = lc.RecordSchema.new(FEATURE_TYPE, "特性", &.{
@@ -109,7 +109,7 @@ pub const FEATURE = lc.RecordSchema.new(FEATURE_TYPE, "特性", &.{
     lc.Field.new("name", "名称", .text).asKey(),
     lc.Field.new("gl_es_version", "OpenGL ES 版本", .int),
     lc.Field.new("required", "必需", .boolean),
-});
+}).withIcon(@embedFile("../icons/package.svg"));
 
 /// One row per meta-data element of the application element.
 pub const METADATA = lc.RecordSchema.new(METADATA_TYPE, "元数据", &.{
@@ -117,7 +117,7 @@ pub const METADATA = lc.RecordSchema.new(METADATA_TYPE, "元数据", &.{
     lc.Field.new("name", "名称", .text).asKey(),
     lc.Field.new("value", "值", .text),
     lc.Field.new("kind", "值类型", .text),
-});
+}).withIcon(@embedFile("../icons/file.svg"));
 
 /// One row per signature scheme signer.
 pub const SIGNER = lc.RecordSchema.new(SIGNER_TYPE, "签名方案", &.{
@@ -128,7 +128,7 @@ pub const SIGNER = lc.RecordSchema.new(SIGNER_TYPE, "签名方案", &.{
     lc.Field.new("signature_algorithms", "签名算法", .list),
     lc.Field.new("digest_algorithms", "摘要算法", .list),
     lc.Field.new("certificates", "证书数", .int),
-});
+}).withIcon(@embedFile("../icons/credential.svg"));
 
 /// One row per signing certificate.
 pub const CERTIFICATE = lc.RecordSchema.new(CERTIFICATE_TYPE, "签名证书", &.{
@@ -145,7 +145,7 @@ pub const CERTIFICATE = lc.RecordSchema.new(CERTIFICATE_TYPE, "签名证书", &.
     lc.Field.new("signature_algorithm", "签名算法", .text),
     lc.Field.new("public_key_algorithm", "公钥算法", .text),
     lc.Field.new("public_key_bits", "公钥位数", .int),
-});
+}).withIcon(@embedFile("../icons/credential.svg"));
 
 /// One row per packer / framework detection.
 pub const DETECTION = lc.RecordSchema.new(DETECTION_TYPE, "加固与框架", &.{
@@ -156,7 +156,7 @@ pub const DETECTION = lc.RecordSchema.new(DETECTION_TYPE, "加固与框架", &.{
     }),
     lc.Field.new("name", "名称", .text).asKey(),
     lc.Field.new("evidence", "证据", .list),
-});
+}).withIcon(@embedFile("../icons/shield.svg"));
 
 /// One row per ZIP entry; emitted only when the run asks for them.
 pub const ENTRY = lc.RecordSchema.new(ENTRY_TYPE, "归档条目", &.{
@@ -171,7 +171,7 @@ pub const ENTRY = lc.RecordSchema.new(ENTRY_TYPE, "归档条目", &.{
     lc.Field.new("uncompressed_size", "原始大小", .size),
     lc.Field.new("crc32", "CRC32", .text),
     lc.Field.new("local_offset", "本地头偏移", .int),
-});
+}).withIcon(@embedFile("../icons/file.svg"));
 
 /// One row per recoverable parser diagnostic.
 pub const DIAGNOSTIC = lc.RecordSchema.new(DIAGNOSTIC_TYPE, "诊断", &.{
@@ -192,7 +192,7 @@ pub const DIAGNOSTIC = lc.RecordSchema.new(DIAGNOSTIC_TYPE, "诊断", &.{
     lc.Field.new("message", "消息", .text),
     lc.Field.new("entry", "条目", .text),
     lc.Field.new("offset", "偏移", .int),
-});
+}).withIcon(@embedFile("../icons/log.svg"));
 
 /// One row per extracted application icon.
 pub const ICON = lc.RecordSchema.new(ICON_TYPE, "应用图标", &.{
@@ -206,7 +206,7 @@ pub const ICON = lc.RecordSchema.new(ICON_TYPE, "应用图标", &.{
     lc.Field.new("size", "大小", .size),
     lc.Field.new("sha256", "SHA-256", .hash),
     lc.Field.new("background_size", "背景层大小", .size),
-});
+}).withIcon(@embedFile("../icons/app.svg"));
 
 /// Every record type the analyzers emit, in registration order.
 pub const all = [_]lc.RecordSchema{

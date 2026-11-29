@@ -68,6 +68,7 @@ const testing = std.testing;
 
 const test_plugin = lc.Plugin{
     .id = "org.example.apk",
+    .icon = @embedFile("../icons/app.svg"),
     .records = &records.all,
     .analyzers = &.{
         lc.analyzer("apkevidence", evidence),

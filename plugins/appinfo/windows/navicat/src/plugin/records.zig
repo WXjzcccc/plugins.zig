@@ -30,26 +30,26 @@ const base_fields = [_]lc.Field{
 /// One row per connection profile of the family: the shared fields, plus the
 /// family's extras on SQL Server (initial database, authentication mode) and
 /// SQLite (initial database, encryption flags).
-pub const MYSQL = lc.RecordSchema.new(MYSQL_TYPE, "MySQL连接信息", &base_fields).withTitle("{name}");
+pub const MYSQL = lc.RecordSchema.new(MYSQL_TYPE, "MySQL连接信息", &base_fields).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
-pub const MARIADB = lc.RecordSchema.new(MARIADB_TYPE, "MariaDB连接信息", &base_fields).withTitle("{name}");
+pub const MARIADB = lc.RecordSchema.new(MARIADB_TYPE, "MariaDB连接信息", &base_fields).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
-pub const MONGODB = lc.RecordSchema.new(MONGODB_TYPE, "MongoDB连接信息", &base_fields).withTitle("{name}");
+pub const MONGODB = lc.RecordSchema.new(MONGODB_TYPE, "MongoDB连接信息", &base_fields).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
-pub const ORACLE = lc.RecordSchema.new(ORACLE_TYPE, "Oracle连接信息", &base_fields).withTitle("{name}");
+pub const ORACLE = lc.RecordSchema.new(ORACLE_TYPE, "Oracle连接信息", &base_fields).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
-pub const POSTGRESQL = lc.RecordSchema.new(POSTGRESQL_TYPE, "PostgreSQL连接信息", &base_fields).withTitle("{name}");
+pub const POSTGRESQL = lc.RecordSchema.new(POSTGRESQL_TYPE, "PostgreSQL连接信息", &base_fields).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
 pub const MSSQL = lc.RecordSchema.new(MSSQL_TYPE, "SQLServer连接信息", &(base_fields ++ [_]lc.Field{
     lc.Field.new("database", "默认数据库", .text),
     lc.Field.new("auth_mode", "认证模式", .text),
-})).withTitle("{name}");
+})).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
 pub const SQLITE = lc.RecordSchema.new(SQLITE_TYPE, "SQLite连接信息", &(base_fields ++ [_]lc.Field{
     lc.Field.new("database", "默认数据库", .text),
     lc.Field.new("encrypted", "是否加密", .boolean),
     lc.Field.new("saved_password", "是否保存密码", .boolean),
-})).withTitle("{name}");
+})).withIcon(@embedFile("../icons/database.svg")).withTitle("{name}");
 
 /// Every record type the analyzers emit, in registration order.
 pub const all = [_]lc.RecordSchema{

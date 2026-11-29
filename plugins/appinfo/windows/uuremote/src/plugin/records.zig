@@ -49,7 +49,7 @@ pub const ACCOUNT = lc.RecordSchema.new(ACCOUNT_TYPE, "账号身份", &.{
     lc.Field.new("login_ip", "登录IP", .ip),
     lc.Field.new("issued_at", "凭据签发时间", .timestamp).withTimeline("login"),
     lc.Field.new("credential_id", "凭据ID", .text),
-}).withTitle("{user_id}");
+}).withIcon(@embedFile("../icons/user.svg")).withTitle("{user_id}");
 
 /// 关联设备：从最近连接、隐私屏提醒、协助验证码与文件传输缓存等来源合并。
 pub const DEVICE = lc.RecordSchema.new(DEVICE_TYPE, "关联设备", &.{
@@ -61,7 +61,7 @@ pub const DEVICE = lc.RecordSchema.new(DEVICE_TYPE, "关联设备", &.{
     lc.Field.new("privacy_seen", "有过受控连接提示", .boolean),
     lc.Field.new("server_config", "存在远端显示配置", .boolean),
     lc.Field.new("transfer_cached", "缓存过远端文件列表", .boolean),
-}).withTitle("{device_id}");
+}).withIcon(@embedFile("../icons/device.svg")).withTitle("{device_id}");
 
 /// 远程会话：一条主控/被控连接。内容日志是 SLOG 加密格式，记录只含
 /// 文件名与文件系统可证明的事实（开始时间、进程、大小、分段）。
@@ -73,7 +73,7 @@ pub const SESSION = lc.RecordSchema.new(SESSION_TYPE, "远程会话", &.{
     lc.Field.new("size", "日志大小", .size),
     lc.Field.new("segments", "日志分段数", .int),
     lc.Field.new("encrypted", "日志已加密", .boolean),
-}).withTitle("{role}会话 {start}");
+}).withIcon(@embedFile("../icons/network.svg")).withTitle("{role}会话 {start}");
 
 /// 运行日志：一个组件进程的一次运行（同样只有文件名级事实）。
 pub const RUN_LOG = lc.RecordSchema.new(RUN_LOG_TYPE, "运行日志", &.{
@@ -83,7 +83,7 @@ pub const RUN_LOG = lc.RecordSchema.new(RUN_LOG_TYPE, "运行日志", &.{
     lc.Field.new("size", "文件大小", .size),
     lc.Field.new("segments", "文件分段数", .int),
     lc.Field.new("encrypted", "已加密", .boolean),
-}).withTitle("{component} {start}");
+}).withIcon(@embedFile("../icons/log.svg")).withTitle("{component} {start}");
 
 /// 遥测会话：Sentry session.json，证明应用版本与运行时间。
 pub const TELEMETRY = lc.RecordSchema.new(TELEMETRY_TYPE, "遥测会话", &.{
@@ -94,7 +94,7 @@ pub const TELEMETRY = lc.RecordSchema.new(TELEMETRY_TYPE, "遥测会话", &.{
     lc.Field.new("started", "开始时间", .timestamp).withTimeline("session"),
     lc.Field.new("status", "状态", .text),
     lc.Field.new("errors", "错误数", .int),
-}).withTitle("{component} {release}");
+}).withIcon(@embedFile("../icons/network.svg")).withTitle("{component} {release}");
 
 /// 远程文件浏览痕迹：file_transfer/<device>.json 缓存的远端文件列表。
 pub const FILE_TRACE = lc.RecordSchema.new(FILE_TRACE_TYPE, "远程文件浏览痕迹", &.{
@@ -103,7 +103,7 @@ pub const FILE_TRACE = lc.RecordSchema.new(FILE_TRACE_TYPE, "远程文件浏览�
     lc.Field.new("name", "名称", .text),
     lc.Field.new("kind", "类型", .text),
     lc.Field.new("modified", "远端修改时间", .timestamp).withTimeline("modified"),
-}).withTitle("{path}");
+}).withIcon(@embedFile("../icons/file.svg")).withTitle("{path}");
 
 /// 升级记录：upgrade.ini 里每个被发现的版本及其安装结果。
 pub const UPGRADE = lc.RecordSchema.new(UPGRADE_TYPE, "升级记录", &.{
@@ -117,7 +117,7 @@ pub const UPGRADE = lc.RecordSchema.new(UPGRADE_TYPE, "升级记录", &.{
     lc.Field.new("download_url", "下载地址", .text),
     lc.Field.new("md5", "安装包MD5", .hash),
     lc.Field.new("error", "错误信息", .text),
-}).withTitle("{version}");
+}).withIcon(@embedFile("../icons/package.svg")).withTitle("{version}");
 
 /// 登录与安装信息：NTUSER.DAT 注册表键（版本、目录、手机号登录时间）。
 pub const LOGIN = lc.RecordSchema.new(LOGIN_TYPE, "登录与安装信息", &.{
@@ -128,7 +128,7 @@ pub const LOGIN = lc.RecordSchema.new(LOGIN_TYPE, "登录与安装信息", &.{
     lc.Field.new("cache_path", "缓存目录", .path),
     lc.Field.new("installed", "已安装", .boolean),
     lc.Field.new("ever_run", "曾运行", .boolean),
-}).withTitle("{phone}");
+}).withIcon(@embedFile("../icons/credential.svg")).withTitle("{phone}");
 
 /// Every record type the analyzers emit, in registration order.
 pub const all = [_]lc.RecordSchema{
