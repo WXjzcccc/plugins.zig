@@ -218,7 +218,7 @@ Detector::new("app.chrome")
 | --- | --- | --- |
 | `ref` | `{ <字段 id>: 文本 / 整数 / 布尔 }` | 另一条记录的 key 字段取值（1–16 个）；字段的 `references` 写被引用的记录类型（`FieldSchema::references`） |
 | `file` | `{ root, path, offset?, length?, mime?, node? }` | 检材中的一个文件或其中一段字节：`root` 是卷键、`path` 是卷内路径；CLI 输出另附它的检材地址 |
-| `blob` | `{ id, mime }` | 运行经 `run.blob` 上传的字节（插件解出的图片、语音）：单个最多 16 MiB，一次运行合计 1 GiB，超出的值被拒收并记告警 `blob_refused`，记录里该字段为空。读取时值为 `{ mime, size, sha256 }`，字节经 `analysis_record_blob` 读出 |
+| `blob` | `{ blob, mime }` | 运行经 `run.blob` 上传的字节（插件解出的图片、语音）：单个最多 16 MiB，一次运行合计 1 GiB，超出的值被拒收并记告警 `blob_refused`，记录里该字段为空。读取时值为 `{ mime, size, sha256 }`，字节经 `analysis_record_blob` 读出 |
 | `geo` | `{ lat, lon, accuracy? }` | 纬度、经度（度）与可选的精度（米） |
 | `url` | 文本 | 带 scheme 的地址（`https:`、`file:`……），按文本检索 |
 
@@ -352,7 +352,7 @@ FileInfo   = { file_id, name, size, mime?, view_path?, root?, root_path?, node_i
 | `run.emit` | `{ run_id, records: [{ type, values, title?, severity?, sources? }] }` → `{ accepted }` | 一批最多 4096 条记录；`values` 按结构字段顺序；只接受分析器 `emits` 声明的类型（SDK 先以 `UNDECLARED_RECORD_TYPE` 拒绝，宿主也只为声明的类型建表）；宿主写入后才回复，批次即背压 |
 | `run.warn` | `{ run_id, code, message, file_id? }` | 运行无法完成的部分，随结果保存，不使运行失败；每次运行最多保存 10,000 条 |
 | `run.progress` | `{ run_id, current, total?, message? }` | 任务进度 |
-| `run.blob` | `{ run_id, blob_id?, mime, size, offset, data }` → `{ blob_id?, refused? }` | 上传 `blob` 字段的字节：首块不带 `blob_id`，声明 MIME 与总大小（超过单值或本次运行的上限时立即拒收并记告警），之后按顺序续传，每块最多 4 MiB；值完整后，记录以 `{ id, mime }` 引用它，未完整或未知的 `id` 使该批记录被拒绝 |
+| `run.blob` | `{ run_id, blob_id?, mime, size, offset, data }` → `{ blob_id?, refused? }` | 上传 `blob` 字段的字节：首块不带 `blob_id`，声明 MIME 与总大小（超过单值或本次运行的上限时立即拒收并记告警），之后按顺序续传，每块最多 4 MiB；值完整后，记录以 `{ blob, mime }` 引用它，未完整或未知的 `id` 使该批记录被拒绝 |
 | `records.read` | `{ run_id, source, filters?, cursor?, limit }` → `{ items: [{ id, run_id, type, values, sources? }], cursor? }` | 读取声明的读取（`source` 为记录类型或 `@特征`）：每页最多 1000 条，`values` 只含声明的字段（特征读取为角色），`filters` 是字段相等条件；所固定的上游运行被替换时以 `SOURCE_CHANGED` 失败 |
 | `file.read` / `file.readv` | `{ file_id, offset, length }` / `{ file_id, ranges }` | 单次读取最多 4 MiB；`readv` 最多 64 段、合计 8 MiB 减 4 KiB；读到文件末尾截断 |
 | `file.materialize` / `file.release` | `{ file_id }` / `{ lease_id }` | 需要 `file_materialize` 权限：在宿主临时目录生成副本；单个文件 4 GiB，每次运行最多 16 个租约、合计 8 GiB；运行结束时全部清理 |
