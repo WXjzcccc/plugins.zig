@@ -564,7 +564,7 @@ test "an extracted icon is uploaded and referenced by the media field" {
     try testing.expectEqualStrings("image/png", values[6].string);
     const image = values[7];
     try testing.expectEqualStrings("image/png", image.getString("mime").?);
-    const blob_id = image.getString("id").?;
+    const blob_id = image.getString("blob").?;
     try testing.expectEqual(@as(usize, 1), stub.blobs.items.len);
     try testing.expectEqualSlices(u8, analysis.info.icon_bytes, stub.blobBytes(blob_id) orelse "");
 }

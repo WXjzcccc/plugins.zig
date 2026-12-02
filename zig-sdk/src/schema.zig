@@ -775,7 +775,7 @@ fn validateBlob(value: wire.Value) error{InvalidRecord}!void {
     var id: ?[]const u8 = null;
     var mime: ?[]const u8 = null;
     for (entries) |item| {
-        if (std.mem.eql(u8, item.key, "id")) {
+        if (std.mem.eql(u8, item.key, "blob")) {
             id = switch (item.value) {
                 .string => |text_value| text_value,
                 else => return error.InvalidRecord,
@@ -1124,6 +1124,33 @@ test "message, group and deletion roles name fields of the right kind" {
     }) |invalid| {
         try testing.expectError(error.InvalidSchema, invalid.validate());
     }
+}
+
+test "a blob value uses the host's blob and mime keys" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    const fields = [_]Field{
+        Field.new("name", "名称", .text).asKey(),
+        Field.new("image", "图标", .blob),
+    };
+    const media = RecordSchema.new("test.media", "媒体", &fields)
+        .withMedia(MediaLayout.new("image").withCaption("name"));
+    try media.validate();
+
+    const valid = try wire.mapOf(alloc, &.{
+        wire.entry("blob", wire.str("blob-1")),
+        wire.entry("mime", wire.str("image/png")),
+    });
+    try media.validateValues(&.{ wire.str("demo"), valid });
+
+    // The old `id` key is what the host refuses; the SDK must not emit it.
+    const stale = try wire.mapOf(alloc, &.{
+        wire.entry("id", wire.str("blob-1")),
+        wire.entry("mime", wire.str("image/png")),
+    });
+    try testing.expectError(error.InvalidRecord, media.validateValues(&.{ wire.str("demo"), stale }));
 }
 
 test "the presentation roles are serialized only when declared" {

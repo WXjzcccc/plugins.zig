@@ -305,16 +305,16 @@ pub const SourceRef = struct {
     }
 };
 
-/// Bytes a run uploaded through `Run.blob` (`{ id, mime }`). The host keeps
-/// the bytes with the run's results; a record field of kind `blob` carries
-/// this reference.
+/// Bytes a run uploaded through `Run.blob`. The host identifies the value by
+/// its `blob` id and keeps the bytes with the run's results; a record field
+/// of kind `blob` carries this reference (`{ blob, mime }`).
 pub const Blob = struct {
-    id: []const u8,
+    blob: []const u8,
     mime: []const u8,
 
     pub fn toValue(self: Blob, alloc: std.mem.Allocator) sdk.Error!wire.Value {
         return wire.mapOf(alloc, &.{
-            wire.entry("id", wire.str(self.id)),
+            wire.entry("blob", wire.str(self.blob)),
             wire.entry("mime", wire.str(self.mime)),
         }) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,

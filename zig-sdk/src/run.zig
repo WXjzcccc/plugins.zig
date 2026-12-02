@@ -352,7 +352,7 @@ pub const Run = struct {
         }
         const accepted_id = blob_id orelse
             return sdk.fail("PROTOCOL_ERROR", "run.blob accepted no data");
-        return .{ .id = accepted_id, .mime = mime };
+        return .{ .blob = accepted_id, .mime = mime };
     }
 
     /// Records something the run could not do. Warnings are kept with the
@@ -923,7 +923,7 @@ test "blob uploads its bytes and a media record validates" {
     const blob = (try run.blob("image/png", bytes)) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(usize, 1), stub.blobs.items.len);
     try testing.expectEqualStrings("image/png", stub.blobs.items[0].mime);
-    try testing.expectEqualSlices(u8, bytes, stub.blobBytes(blob.id) orelse "");
+    try testing.expectEqualSlices(u8, bytes, stub.blobBytes(blob.blob) orelse "");
 
     const image_value = try blob.toValue(alloc);
     try run.emit("test.media", &.{ wire.str("demo"), image_value });
@@ -931,6 +931,6 @@ test "blob uploads its bytes and a media record validates" {
     try testing.expectEqual(@as(u64, 1), run.emitted());
     try testing.expectEqual(@as(usize, 1), stub.emits.items.len);
     const image = stub.emits.items[0].records[0].get("values").?.array[1];
-    try testing.expectEqualStrings(blob.id, image.getString("id").?);
+    try testing.expectEqualStrings(blob.blob, image.getString("blob").?);
     try testing.expectEqualStrings("image/png", image.getString("mime").?);
 }

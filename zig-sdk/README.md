@@ -201,7 +201,7 @@ pub const plugin = lc.Plugin{
 并把结构随结果一起保存。字段类型（`FieldKind`）有 `text`、`int`、`float`、`bool`、
 `timestamp`、`size`、`duration`、`path`、`hash`、`ip`、`enum`（Zig 里叫 `.enumeration`）、
 `list`、`json`、`file`、`blob`。`file` 的值是 `{ root, path, offset?, length?, mime?, node? }`，
-`blob` 的值是 `{ id, mime }`（[`lc.Blob`](src/record.zig)），两种都可作为 `withMedia` 的字段。
+`blob` 的值是 `{ blob, mime }`（[`lc.Blob`](src/record.zig)），两种都可作为 `withMedia` 的字段。
 
 ```zig
 pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
@@ -227,7 +227,7 @@ pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
   （方向可以是隐藏字段，其余角色必须可见且每个字段只用一次）。
 - `withMedia(MediaLayout.new("image").withCaption("name"))` 把 `file` 或 `blob` 字段显示为
   缩略图，并在详情中查看或播放；`caption` 是可见的 `text` 字段。图字节用
-  `run.blob(mime, bytes)` 上传，字段值是 `{ id, mime }`（`lc.Blob`）。
+  `run.blob(mime, bytes)` 上传，字段值是 `{ blob, mime }`（`lc.Blob`）。
 - `withGroup("user")` 用一个字段把结果项拆成结果树的子项（只收 `text` / `enum` / `bool` / `int` /
   `path` / `ip` / `hash`）；`withDeleted("removed")` 指定一个 `bool` 字段标记从检材恢复的已删除记录。
 - `withIcon(svg)` 是结果项的图标，**每个注册的记录类型都必须带**（宿主拒载缺失图标的插件）。
