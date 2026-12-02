@@ -3,7 +3,7 @@
 //! Every plugin ships its own icon (`Plugin.icon`) and one per record type it
 //! registers (`RecordSchema.withIcon`), usually a constant of [`icons`] or an
 //! `@embedFile` of the plugin's own `icons/` directory. They reach the host in
-//! `plugin.hello`, the build writes them into `schema.json`, and record-type
+//! `plugin.hello`, the build writes them into `plugin.json`, and record-type
 //! icons are kept with the stored schema, so results keep their icons after the
 //! plugin is removed.
 //!

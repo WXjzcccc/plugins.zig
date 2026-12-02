@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive any LovelyCarve plugin through the real lc-plugin-host (LPP v2).
+"""Drive any LovelyCarve plugin through the real lc-plugin-host (LPP v3).
 
     python scripts/drive.py <lc-plugin-host> <library> <file> [more.files ...] [analyzer]
 
@@ -11,11 +11,10 @@ calls from those files, and printing the records it emits.
 
 The analyzer name (optional last argument) selects the entry point; it must be
 one of the ids the plugin advertises. Without it the driver picks one from the
-handshake, preferring an evidence-scope analyzer (its id ends with
-"evidence") over a files-scope one. The target kind follows the same rule:
-evidence analyzers get an evidence target with a view, the rest a files
-target. Both receive the files as run inputs, which is why the driver only
-has to supply file.read.
+handshake, preferring an evidence analyzer (its id ends with "evidence") over
+a file analyzer. Evidence analyzers get an evidence target with a view, the
+rest a file target. Both receive the files as run inputs, which is why the
+driver only has to supply file.read.
 
 Frames are a 4-byte big-endian length followed by one MessagePack map. Host
 requests carry even ids, the loader's own requests odd ones (1 is the
@@ -204,40 +203,43 @@ def serve(host_in, host_out, analyzer, packages, options):
 
         if kind == "request" and message.get("id") == 1:
             hello = message["params"]
-            analyzers = [a for a in hello.get("analyzers") or []]
+            descriptor = hello.get("descriptor") or {}
+            analyzers = [a.get("id") for a in descriptor.get("analyzers") or [] if a.get("id")]
             if analyzer is None:
                 analyzer = pick_analyzer(analyzers)
             if analyzer not in analyzers:
                 print("error    -> analyzer {!r} not advertised; available: {}".format(
                     analyzer, ", ".join(analyzers)))
                 return {"reason": "unknown analyzer", "records": records}
+            view = {"view_id": "view-1", "label": "evidence"}
             target = (
-                {"kind": "evidence", "view": {"view_id": "view-1", "label": "evidence"}}
+                {"kind": "evidence", "id": "", "label": "evidence"}
                 if analyzer.endswith("evidence")
-                else {"kind": "files"}
+                else {"kind": "file", "id": "", "label": analyzer}
             )
             print("analyzer ->", analyzer)
             print("hello    ->", json.dumps({
                 "protocol": hello.get("protocol"),
-                "plugin": hello.get("plugin"),
-                "sdk": hello.get("sdk"),
-                "analyzers": hello.get("analyzers"),
-                "records": [record.get("type") for record in hello.get("records") or []],
-                "schema_hash": hello.get("schema_hash"),
+                "format": descriptor.get("format"),
+                "id": descriptor.get("id"),
+                "sdk": descriptor.get("sdk"),
+                "analyzers": analyzers,
+                "records": [record.get("type") for record in descriptor.get("records") or []],
             }, ensure_ascii=False))
-            if hello.get("protocol") != 2:
+            if hello.get("protocol") != 3 or descriptor.get("format") != 3:
                 write_frame(host_out, {
-                    "type": "response", "v": 2, "id": 1,
-                    "error": {"code": "PROTOCOL_ERROR", "message": "protocol != 2"},
+                    "type": "response", "v": 3, "id": 1,
+                    "error": {"code": "PROTOCOL_ERROR", "message": "protocol != 3"},
                 })
                 return {"reason": "protocol mismatch", "records": records}
-            write_frame(host_out, {"type": "response", "v": 2, "id": 1, "result": None})
+            write_frame(host_out, {"type": "response", "v": 3, "id": 1, "result": None})
             write_frame(host_out, {
-                "type": "request", "v": 2, "id": 2, "method": "run.start",
+                "type": "request", "v": 3, "id": 2, "method": "run.start",
                 "params": {
                     "run_id": "run-1",
                     "analyzer": analyzer,
                     "target": target,
+                    "view": view if analyzer.endswith("evidence") else None,
                     "inputs": inputs,
                     "options": options,
                     "profile": {},
@@ -259,19 +261,19 @@ def serve(host_in, host_out, analyzer, packages, options):
             rid, method, params = message["id"], message["method"], message.get("params") or {}
             if method == "run.emit":
                 records.extend(params.get("records") or [])
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": {"accepted": len(params.get("records") or [])}}
             elif method == "run.progress":
                 progress.append((params.get("current"), params.get("total"), params.get("message")))
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             elif method == "run.warn":
                 warnings.append(params)
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             elif method == "file.read":
                 offset = params.get("offset") or 0
                 length = params.get("length") or 0
                 data = contents.get(params.get("file_id"), b"")
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": data[offset:offset + length]}
             elif method == "file.materialize":
                 # A real host copies the file to a path the plugin can open
@@ -282,7 +284,7 @@ def serve(host_in, host_out, analyzer, packages, options):
                 handle.write(data)
                 handle.close()
                 leases[lease] = handle.name
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": {"path": handle.name, "size": len(data), "lease_id": lease}}
             elif method == "file.release":
                 lease_path = leases.pop(params.get("lease_id"), None)
@@ -291,9 +293,9 @@ def serve(host_in, host_out, analyzer, packages, options):
                         os.unlink(lease_path)
                     except OSError:
                         pass
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             else:
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "error": {"code": "METHOD_NOT_FOUND", "message": method}}
             write_frame(host_out, reply)
             continue
@@ -333,7 +335,7 @@ def main():
             outcome = serve(proc.stdout, proc.stdin, analyzer, packages, options)
         finally:
             try:
-                write_frame(proc.stdin, {"type": "request", "v": 2, "id": 4,
+                write_frame(proc.stdin, {"type": "request", "v": 3, "id": 4,
                                          "method": "plugin.shutdown", "params": {}})
                 proc.wait(timeout=10)
             except Exception:

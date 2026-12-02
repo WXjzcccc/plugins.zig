@@ -1,4 +1,4 @@
-//! The analyzer entry points: one per plugin.toml analyzer, all evidence
+//! The analyzer entry points: one per declared analyzer, all evidence
 //! scope over the inputs the host resolved from the manifest patterns.
 
 const std = @import("std");

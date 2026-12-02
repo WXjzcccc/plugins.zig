@@ -1,5 +1,4 @@
-//! JSON for `plugin.hello`, the document `lc-plugin-host --describe`
-//! prints and the plugin build writes beside the manifest as `schema.json`.
+//! JSON for `plugin.hello` and the `plugin.json` descriptor.
 //!
 //! The host reads that file with `serde_json` into the same `Hello` type the
 //! wire carries, so this only has to emit valid JSON with the protocol's field
@@ -17,7 +16,7 @@ pub fn write(alloc: std.mem.Allocator, value: wire.Value) Error![]u8 {
     return writeInner(alloc, value, null);
 }
 
-/// Indented JSON with two spaces per level, for the `schema.json` a package
+/// Indented JSON with two spaces per level, for the `plugin.json` a package
 /// ships (it is meant to be read by people and diffed in reviews).
 pub fn writePretty(alloc: std.mem.Allocator, value: wire.Value) Error![]u8 {
     return writeInner(alloc, value, "  ");

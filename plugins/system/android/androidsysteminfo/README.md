@@ -1,6 +1,6 @@
 # androidsysteminfo — Android 系统信息
 
- LovelyCarve 插件（LPP v2，SDK 0.2.0）：解析 Android `data` 分区（来自 zip/镜像内的
+ LovelyCarve 插件（LPP v3，SDK 0.4.0）：解析 Android `data` 分区（来自 zip/镜像内的
 `data/` 目录树）的系统信息、系统日志、应用列表与网络相关记录。检材参考为小米
 MIUI（Android 13， venus / Mi 11），核心格式解析不绑定厂商。
 

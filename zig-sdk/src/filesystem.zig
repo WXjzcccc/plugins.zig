@@ -553,7 +553,7 @@ pub const FileSystemParser = struct {
     vtable: *const VTable,
 
     pub const VTable = struct {
-        /// Filesystem name; must match a `filesystem` capability in plugin.toml.
+        /// Legacy filesystem name; `fs.*` was removed in protocol 3.
         filesystem: *const fn (ptr: *anyopaque) []const u8,
         /// Confidence (0.0 – 1.0) that `source` holds this filesystem. Probing
         /// should read only a few blocks.

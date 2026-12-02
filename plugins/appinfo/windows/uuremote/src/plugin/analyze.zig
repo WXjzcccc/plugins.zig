@@ -256,7 +256,7 @@ fn analyzeHive(state: *RunState, run: *const lc.Run, file: lc.FileRef) lc.Error!
     }
     // No size cap on hives: real user hives reach hundreds of MB. The peak
     // is about 2-3x the hive size (read buffer + the regf image copy), and
-    // plugin.toml's memory field is the guard.
+    // the descriptor's memory field is the guard.
     const buffer = readWhole(file, std.math.maxInt(u64)) catch |err| {
         return .{ .code = "HIVE_READ_FAILED", .message = try message(run, "读取 {s} 失败：{s}", .{ path, @errorName(err) }) };
     };

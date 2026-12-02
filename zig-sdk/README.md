@@ -4,12 +4,17 @@
 写一个 Zig 插件只要 `@import("lovelycarve")` 一个模块，不必再复制 ABI、wire 编解码和入口胶水代码。
 
 - 目标 Zig 版本：**0.17.0**（见 `build.zig.zon` 的 `minimum_zig_version`）
-- 协议：**LPP v2**（`PROTOCOL_VERSION = 2`），C ABI v1（导出符号 `lovelycarve_plugin_v1`）
+- 协议：**LPP v3**（`PROTOCOL_VERSION = 3`），C ABI v1（导出符号 `lovelycarve_plugin_v1`）
 - 对外只暴露一个模块：`lovelycarve`
 
 0.2.0 是不兼容升级：0.1.0 的 `Evidence` / `AnalysisResult` 接口已删除，分析器改为在
 `run.start` 里通过 `Run` 输出**带记录结构校验的类型化记录**，并可用 `View` / `FileRef`
-按运行的只读视图读取检材。宿主只加载 LPP v2 插件包。
+按运行的只读视图读取检材。宿主只加载描述格式 3（SDK 0.4）插件包。
+
+当前实现覆盖协议的核心路径：描述格式 3 与哈希、`plugin.hello`、TargetInfo/ViewInfo、
+记录流、视图与文件句柄。宿主服务、`records.read`、`run.blob`、结构化字段类型
+（`ref` / `file` / `blob` / `geo` / `url`）、特征与媒体展示、声明式插件包及插件市场索引
+尚未实现；需要这些能力的插件应先扩展 SDK。
 
 ---
 
@@ -32,7 +37,7 @@
         // 指向 plugins/zig-sdk
         .lovelycarve = .{ .path = "../../zig-sdk" },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "plugin.toml", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "README.md" },
 }
 ```
 
@@ -111,10 +116,21 @@ fn analyze(run: *const lc.Run) lc.Error!void {
 }
 
 pub const plugin = lc.Plugin{
-    .id = "com.example.myplugin",            // 必须与 plugin.toml 的 id 一致
+    .id = "com.example.myplugin",
+    .name = "示例插件",
+    .version = "1.0.0",
+    .description = "读取 Linux 系统标识",
+    .publisher = "WXjzcccc",
+    .license = "MIT",
     .icon = @embedFile("icons/plugin.svg"),  // 插件图标，也是必填
     .records = &.{RELEASE_SCHEMA},           // 会发出的每一种记录类型
-    .analyzers = &.{lc.analyzer("osrelease", analyze)},
+    .analyzers = &.{
+        lc.analyzer("osrelease", analyze)
+            .withLabel("系统信息")
+            .withTarget("os.linux")           // 必填：os.* / app.* / evidence / file
+            .withCategory("baseinfo")
+            .withInputs(&.{"etc/os-release"}),
+    },
 };
 
 // 导出 C ABI 入口符号，一个插件库写一次。
@@ -123,10 +139,10 @@ comptime {
 }
 ```
 
-`lc.Plugin` 的硬约束（宿主会因此拒绝加载）：`id` 必须与 `plugin.toml` 一致；
-`plugin.toml` 里声明的每个 `[[analyzer]]` 必须在这里注册；发出的每种记录类型必须在
-`records` 里声明，且编码结果要与包内的 `schema.json` 一致（按 `schema_hash` 比对）；
-`.icon` 与每条记录类型的 `withIcon` 都必须有真正能渲染的 SVG 图标。
+`lc.Plugin` 的硬约束（宿主会因此拒绝加载）：`id`、`name`、`version` 必填；每个分析器都要有
+`label`、合法 `target` 和至少一种记录类型；不写 `withEmits` 时描述会声明插件注册的全部记录类型；
+`.icon` 与每条记录类型的 `withIcon` 都必须有真正能渲染的 SVG 图标。`zig build descriptor`
+从同一份声明写出 `plugin.json`，其 `hash` 与库报告的 `descriptor` 必须一致。
 
 ---
 
@@ -136,17 +152,18 @@ comptime {
 | --- | --- |
 | `lc.abi` | C ABI v1 结构体与回调类型，对应 `plugins/sdk/include/lovelycarve_plugin.h` |
 | `lc.wire` | LPP 用的 MessagePack 子集（`Value` / `Entry`、`encode` / `decode`、`mapOf` / `arrayOf`） |
-| `lc.json` | `schema.json` 用的 JSON 输出（`write` / `writePretty`） |
+| `lc.json` | `plugin.json` 与 `plugin.hello` 的 JSON 输出（`write` / `writePretty`） |
+| `lc.descriptor` | 描述格式 3：`plugin.json`、`plugin.hello` 与 `fnv1a64` 描述哈希 |
 | `lc.value` | 载荷辅助：取字段、可选值、`Range`、字节回复校验 |
 | `lc.errorcodes` | LPP 错误码与承载错误消息的 fault 槽（`Error` / `Fault`） |
 | `lc.text` | `splitLines` / `decodeLossy`（与 Rust 的 `str::splitlines`、`String::from_utf8_lossy` 对齐） |
-| `lc.protocol` | LPP v2 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` …） |
+| `lc.protocol` | LPP v3 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` …） |
 | `lc.schema` | 记录结构：`RecordSchema` / `Field` / `FieldKind` / `PropertyLayout` / `schemaHash` |
 | `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`DynamicRecord`、`profile.fact` |
 | `lc.glob` | 输入路径模式与 `view.find` 的 glob 校验 |
 | `lc.host` | `Context`（取消、日志、`callHost`）、`HostConnection`、`LogLevel` |
-| `lc.source` | 只读镜像源 `Source`（`source.info` / `read` / `readv`，含 64 KiB 块缓存） |
-| `lc.filesystem` | `FileSystemParser` / `Volume` 及 `fs.*` 的 `FsNode` / `FsStat` / `NodePage` / `Probe` |
+| `lc.source` | 旧版只读镜像源 `Source`；协议 3 已移除 `source.*`，仅保留待清理代码 |
+| `lc.filesystem` | 旧版 `FileSystemParser` / `Volume`；协议 3 已移除 `fs.*`，不再进入描述 |
 | `lc.file` | 单个逻辑文件 `FileRef`（`readAt` / `readAll` / `readText` / `readLines` / `readv` / `materialize`） |
 | `lc.view` | 按运行的只读视图 `View`（`stat` / `list` / `open` / `find` / `readText`） |
 | `lc.run` | `Run`（记录流、进度、告警、画像事实）、`Emit`、`Options`、`Profile` |
@@ -154,14 +171,16 @@ comptime {
 | `lc.runtime` | C ABI 入口、方法分发、取消（`entry` / `exportPlugin`） |
 | `lc.testing` | 测试替身：假宿主 `Stub` 与驱动 `call` / `callOk` / `describe` / `entry` |
 
-`lc.Plugin` 通过三个字段注册能力，写几个都行：
+`lc.Plugin` 用 `records` 注册记录结构，用 `analyzers` 注册分析器，用 `detectors` 声明探测器：
 
 ```zig
 pub const plugin = lc.Plugin{
     .id = "...",
-    .records = &.{A, B},                                    // 记录结构
-    .analyzers = &.{lc.analyzer("base", analyze)},          // 分析器
-    .parsers = &.{lc.parserOf(MyFs, &my_fs)},               // 文件系统（可选）
+    .name = "...",
+    .version = "1.0.0",
+    .records = &.{A, B},
+    .analyzers = &.{lc.analyzer("base", analyze).withTarget("evidence")},
+    .detectors = &.{},
 };
 ```
 
@@ -171,7 +190,8 @@ pub const plugin = lc.Plugin{
 | --- | --- |
 | `plugin.shutdown` | 宿主关闭实例 |
 | `run.start` | 调度器开始一次分析 |
-| `fs.probe` / `fs.open` / `fs.close` / `fs.children` / `fs.children_page` / `fs.stat` / `fs.read_range` | 注册了文件系统能力 |
+
+协议 3 已移除文件系统插件（`fs.*`）与 `source.*`；旧模块仅作为待清理代码保留。
 
 ---
 
@@ -501,57 +521,36 @@ zig build test                    # 插件自己的测试
 
 产物在 `zig-out/lib/`：`<name>.dll`（Windows）/ `lib<name>.so`（Linux）。
 
-### 生成 schema.json
+### 生成 plugin.json
 
-宿主在加载前就要知道插件的记录结构与列，所以包内必须带 `schema.json`（库的
-`plugin.hello`）。做法是构建一个调用 `Plugin.helloJson` 的小程序（模板里的
-`src/describe.zig`），再用宿主加载器核对：
+宿主在加载前就要知道插件的身份、分析器、记录结构与图标，所以包内必须带描述格式 3 的
+`plugin.json`。模板的 `src/describe.zig` 调用 `Plugin.pluginJson(alloc, library)` 写出它：
 
 ```bash
-zig build schema
-# 等价于：运行 describe 程序写出 schema.json
-plugins/target/debug/lc-plugin-host.exe --describe --library zig-out/lib/myplugin.dll
+zig build descriptor            # 写出 zig-out/plugin.json
+# 等价的库侧输出：lc-plugin-host --describe --library <库> 报告 {protocol, descriptor}
 ```
 
-两者应当给出同一份文档（`schema_hash` 相同）。库与 `schema.json` 不一致时宿主会拒绝启动
-并提示重新构建插件包。
+`plugin.json` 在描述基础上补上 `library` 与 `hash`；哈希是对不含这两项的 MessagePack
+描述做 FNV-1a 64。库报告的 `descriptor` 与包里的描述必须属于同一次构建，否则握手失败。
 
 ### 打包成 .lcpkg
 
-`.lcpkg` 是插件包目录的 ZIP：`plugin.toml` 在压缩包根部。模板的 `build.zig` 提供
+`.lcpkg` 是插件包目录的 ZIP：`plugin.json` 在压缩包根部。模板的 `build.zig` 提供
 `package` 步骤，产出 `zig-out/<id>-<version>-<platform>.lcpkg` 与同名暂存目录，内含
-`plugin.toml`、动态库、`schema.json`、`README.md`、可选的 `locales/`、`SHA256SUMS.txt`
-与 `build.json`：
+`plugin.json`、动态库、`README.md`、可选的 `locales/` 与 `build.json`。不生成
+`SHA256SUMS.txt`：各平台包除库与构建信息外保持逐字节一致。
 
 ```bash
 zig build package -Doptimize=ReleaseSafe
 ```
 
-在 LovelyCarve「设置 → 插件」或 CLI `plugins create <包路径>` 安装。
+在 LovelyCarve「设置 → 插件」或 CLI `plugin install <包路径> <sha256>` 安装。
 
-`plugin.toml` 必须与 `lc.Plugin` 对得上（LPP v2 清单）：
-
-```toml
-id = "com.example.myplugin"
-name = "MyPlugin"
-version = "0.2.0"
-description = "一行说明：插件做什么"   # 缺省无；locales 的 plugin.description 翻译
-publisher = "WXjzcccc"
-license = "MIT"
-protocol = 2
-library = "myplugin"          # 对应 build.zig 里的 .name
-memory = "512MiB"
-permissions = []              # 需要 file.materialize 时加 "file_materialize"
-
-[[analyzer]]
-id = "osrelease"              # 必须等于 lc.analyzer("osrelease", ...)
-name = "我的分析"
-scope = "system"              # system / evidence / files
-platforms = ["linux"]
-trigger = "manual"
-category = "baseinfo"
-inputs = ["etc/os-release"]
-```
+`plugin.json` 来自代码里的 `lc.Plugin`：`id`、`name`、`version`、`description`、
+`publisher`、`license`、`memory`、`permissions`、`requires`、图标、分析器、探测器与记录
+结构都由声明生成。分析器目标写 `os.linux`、`os.windows`、`app.<kind>`、`evidence` 或
+`file`；旧清单的 `scope = system/evidence/files` 不再存在。
 
 ### 用测试里的 stub 宿主
 
@@ -612,7 +611,7 @@ test "整次运行与快照一致" {
 }
 ```
 
-记录类型不在 `.schemas` 里时 `snapshot` 报 `UNKNOWN_RECORD_TYPE`，所以传入插件自己注册的
+记录类型不在 `.schemas` 里时 `snapshot` 报 `UNDECLARED_RECORD_TYPE`，所以传入插件自己注册的
 `records` 即可；`profile.fact` 用 `plugin.allRecords(alloc)`。
 
 两个坑：
@@ -620,7 +619,7 @@ test "整次运行与快照一致" {
 - **`stub` 不能被移动。** 插件表里存的是它的地址（`context`），所以它必须是局部变量或堆上的，
   不能写在"按值返回的结构体"里初始化，否则第一次调用就段错误。
 - **未知方法到不了 `handle`。** `runtime.zig` 先按 `Method.parse` 表拒绝，回 `STATUS_ERROR` +
-  `METHOD_NOT_FOUND`，消息是 `plugin method fs.unknown is not available`，不是裸方法名。
+  `METHOD_NOT_FOUND`，消息是 `plugin method run.unknown is not available`，不是裸方法名。
 
 ---
 
@@ -634,7 +633,7 @@ Zig 版按同样的协议和宿主方法实现，接口按 Zig 的习惯做了�
 | `#[derive(Record)]` | `lc.RecordSchema.new(...)` + 位置值 | 没有宏；值按字段顺序传 |
 | `Run::record(&T)` | `run.record(type, values)` | `Emit` 链式 API 相同 |
 | `Result<T>` / `Error{code,message}` | `lc.Error` + 线程本地 fault 槽 | Zig 的 error 不能带载荷 |
-| `Plugin::new(id).record::<T>().analyzer(id, f)` | `lc.Plugin{ .id, .icon, .records, .analyzers }` | 能力由字段推导；`icon` 与每条记录类型的 `withIcon` 都是必填 |
+| `Plugin::new(id).name(...).analyzer(Analyzer::new(...))` | `lc.Plugin{ .id, .name, .version, .icon, .records, .analyzers }` | 能力由字段推导；分析器用 builder 声明目标与输入，`icon` 与每条记录类型的 `withIcon` 都是必填 |
 | `export_plugin!` 宏 | `comptime { lc.exportPlugin(@This()); }` | 导出同一个符号 |
 | `Timestamp`（`String`） | `Timestamp`（`[40]u8`，无分配器） | `asStr()` 取字符串 |
 | `view.read_text` 返回 `Option<String>` | `readText` 返回 `Error!?[]const u8` | 不存在时是 `null` |
@@ -646,6 +645,7 @@ Zig 版按同样的协议和宿主方法实现，接口按 Zig 的习惯做了�
 
 - **时间戳必须是 RFC 3339 字符串**：宿主的 `LppTimestampsV1` 是 `Option<String>`，
   并用 `chrono::DateTime::parse_from_rfc3339` 校验。
-- **`FsStat.mime` 不能为空**：宿主 DTO 是 `String`。
-- **`schema_hash` 必须与宿主一致**：宿主用 `rmp_serde::to_vec_named` 重新编码记录结构再算
-  fnv1a64，Zig 侧的 `schema.toValue` 因此严格保持字段顺序与"空值省略"规则。
+- **`run.start` 的 `target` 是独立对象**：`kind` / `id` / `label` / `parent` / `root`；
+  `view` 是兄弟字段，文件目标没有视图。
+- **`plugin.json` 的哈希必须与描述一致**：宿主按格式 3 重新编码描述计算 `fnv1a64`，
+  Zig 侧的 `descriptor.toValue` 因此保持字段顺序与"空值省略"规则。

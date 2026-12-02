@@ -1,4 +1,4 @@
-//! LovelyCarve Android system analyzer plugin (LPP v2, SDK 0.2.x).
+//! LovelyCarve Android system analyzer plugin (LPP v3, SDK 0.4.0).
 //!
 //! Four evidence-scope analyzers over an Android `data` partition:
 //!
@@ -24,25 +24,65 @@ const lc = @import("lovelycarve");
 const analyzers = @import("plugin/run.zig");
 const records = @import("plugin/records.zig");
 
-/// Must match `id` in plugin.toml.
+/// Declared as `id` in plugin.json.
 pub const PLUGIN_ID = "com.wxjzc.androidsysteminfo";
 
-/// Must match the analyzer ids in plugin.toml.
+/// Declared as analyzer ids in plugin.json.
 pub const BASEINFO_ANALYZER = "baseinfo";
 pub const SYSLOG_ANALYZER = "syslog";
 pub const APPLIST_ANALYZER = "applist";
 pub const NETRECORDS_ANALYZER = "netrecords";
 
+const DESCRIPTOR_NAME = "Android 系统信息";
+const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_DESCRIPTION = "Android 系统信息：设备属性、开机记录、设备用户与安装应用";
+const DESCRIPTOR_PUBLISHER = "WXjzcccc";
+const DESCRIPTOR_LICENSE = "MIT";
+const OPTIONS_BASEINFO = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "device", .label = "系统属性" }, .{ .id = "boot", .label = "开机记录" }, .{ .id = "users", .label = "设备用户" } } },
+};
+const OPTIONS_SYSLOG = [_]lc.AnalyzerOption{
+    .{ .id = "buffers", .label = "日志缓冲区", .kind = .multi, .choices = &.{ .{ .id = "main", .label = "main" }, .{ .id = "system", .label = "system" }, .{ .id = "crash", .label = "crash" }, .{ .id = "radio", .label = "radio" }, .{ .id = "events", .label = "events" } } },
+    .{ .id = "levels", .label = "日志级别", .kind = .multi, .choices = &.{ .{ .id = "v", .label = "V (Verbose)" }, .{ .id = "d", .label = "D (Debug)" }, .{ .id = "i", .label = "I (Info)" }, .{ .id = "w", .label = "W (Warn)" }, .{ .id = "e", .label = "E (Error)" }, .{ .id = "f", .label = "F (Fatal)" } } },
+};
+const OPTIONS_APPLIST = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "list", .label = "应用列表" }, .{ .id = "permissions", .label = "授权权限" } } },
+};
+const OPTIONS_NETRECORDS = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "wifi", .label = "Wi-Fi" }, .{ .id = "bluetooth", .label = "蓝牙" }, .{ .id = "adb", .label = "ADB 授权" }, .{ .id = "accounts", .label = "系统账号" }, .{ .id = "gnss", .label = "GNSS 记录" } } },
+};
+
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .name = DESCRIPTOR_NAME,
+    .version = DESCRIPTOR_VERSION,
+    .description = DESCRIPTOR_DESCRIPTION,
+    .publisher = DESCRIPTOR_PUBLISHER,
+    .license = DESCRIPTOR_LICENSE,
+    .permissions = &.{"file_materialize"},
     .icon = @embedFile("icons/device.svg"),
     .records = &records.all,
-    .analyzers = &.{
-        lc.analyzer(BASEINFO_ANALYZER, analyzers.baseinfo),
-        lc.analyzer(SYSLOG_ANALYZER, analyzers.syslog),
-        lc.analyzer(APPLIST_ANALYZER, analyzers.applist),
-        lc.analyzer(NETRECORDS_ANALYZER, analyzers.netrecords),
-    },
+    .analyzers = &.{ lc.analyzer(BASEINFO_ANALYZER, analyzers.baseinfo)
+        .withLabel("系统信息")
+        .withTarget("evidence")
+        .withCategory("baseinfo")
+        .withInputs(&.{ "data/system/dropbox/SYSTEM_BOOT@*.txt", "data/system/last-header.txt", "data/system/packages.xml", "data/system/users/*.xml" })
+        .withOptions(&OPTIONS_BASEINFO), lc.analyzer(SYSLOG_ANALYZER, analyzers.syslog)
+        .withLabel("系统日志")
+        .withTarget("evidence")
+        .withCategory("syslog")
+        .withInputs(&.{ "data/local/bootlog/bootlog.txt", "data/system/dropbox/*", "data/anr/*" })
+        .withOptions(&OPTIONS_SYSLOG), lc.analyzer(APPLIST_ANALYZER, analyzers.applist)
+        .withLabel("应用列表")
+        .withTarget("evidence")
+        .withCategory("appinfo")
+        .withInputs(&.{ "data/system/packages.xml", "data/system/packages.list", "data/misc_de/*/apexdata/com.android.permission/runtime-permissions.xml" })
+        .withOptions(&OPTIONS_APPLIST), lc.analyzer(NETRECORDS_ANALYZER, analyzers.netrecords)
+        .withLabel("网络与其他记录")
+        .withTarget("evidence")
+        .withCategory("netrecord")
+        .withInputs(&.{ "data/misc/apexdata/com.android.wifi/WifiConfigStore.xml", "data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml", "data/misc/bluedroid/bt_config.conf", "data/misc/bluedroid/bt_config.bak", "data/misc/adb/adb_keys", "data/misc/adb/adb_temp_keys.xml", "data/system_ce/*/accounts_ce.db", "data/system/gnssCollectData.db" })
+        .withOptions(&OPTIONS_NETRECORDS) },
 };
 
 comptime {
@@ -79,17 +119,19 @@ test "the handshake advertises every analyzer and record type" {
     const alloc = arena_state.allocator();
 
     const hello = try lc.testing.describe(alloc, &table);
-    try testing.expectEqual(@as(u64, 2), hello.getUint("protocol").?);
-    try testing.expectEqualStrings(PLUGIN_ID, hello.getString("plugin").?);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings(PLUGIN_ID, descriptor.getString("id").?);
 
-    const advertised = hello.get("analyzers").?.array;
+    const advertised = descriptor.get("analyzers").?.array;
     try testing.expectEqual(@as(usize, 4), advertised.len);
 
     // profile.fact is registered for every plugin; ours follow it.
-    const schemas = hello.get("records").?.array;
+    const schemas = descriptor.get("records").?.array;
     try testing.expectEqual(records.all.len + 1, schemas.len);
     try testing.expectEqualStrings("profile.fact", schemas[0].getString("type").?);
-    try testing.expect(std.mem.startsWith(u8, hello.getString("schema_hash").?, "fnv1a64:"));
+    try testing.expect(descriptor.get("hash") == null);
 }
 
 fn missing(

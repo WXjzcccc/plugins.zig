@@ -1,6 +1,6 @@
-//! What a plugin declares about itself: its record types, analyzers and
-//! filesystem parsers, and the `plugin.hello` document the host checks the
-//! package manifest against.
+//! What a plugin declares about itself: its identity, record types,
+//! analyzers, detectors and the descriptor the host validates at the
+//! handshake.
 
 const std = @import("std");
 
@@ -12,16 +12,22 @@ const sdk = @import("error.zig");
 const schema = @import("schema.zig");
 const record = @import("record.zig");
 const filesystem = @import("filesystem.zig");
+const descriptor_mod = @import("descriptor.zig");
+const protocol = @import("protocol.zig");
 const run_mod = @import("run.zig");
 
-/// The LPP version this SDK speaks; `plugin.hello` reports it and the package
-/// manifest must declare `protocol = 2`.
-pub const PROTOCOL_VERSION: u16 = 2;
+/// The LPP version this SDK speaks; reported in `plugin.hello`.
+pub const PROTOCOL_VERSION: u16 = protocol.VERSION;
+/// SDK version reported in the descriptor. Only 0.4 packages are loaded.
+pub const SDK_VERSION = descriptor_mod.SDK_VERSION;
 
-/// Version reported in `plugin.hello` as `sdk`.
-pub const SDK_VERSION = "0.3.0";
+pub const Requires = descriptor_mod.Requires;
+pub const PluginRequirement = descriptor_mod.PluginRequirement;
+pub const AnalyzerOption = descriptor_mod.AnalyzerOption;
+pub const OptionChoice = descriptor_mod.OptionChoice;
+pub const Detector = descriptor_mod.Detector;
 
-/// One analyzer: the id its manifest declares and the function that runs it.
+/// One analyzer: the descriptor entry and the function that runs it.
 ///
 /// The function runs on a host worker thread and may block. It emits records
 /// through the [`run_mod.Run`] it receives and returns once the analysis is
@@ -29,45 +35,148 @@ pub const SDK_VERSION = "0.3.0";
 pub const Analyzer = struct {
     id: []const u8,
     run: *const fn (*const run_mod.Run) sdk.Error!void,
+    label: []const u8 = "",
+    target: []const u8 = "",
+    category: []const u8 = "analysis",
+    trigger: []const u8 = "manual",
+    emits: []const []const u8 = &.{},
+    provides: []const []const u8 = &.{},
+    requires: []const []const u8 = &.{},
+    inputs: []const []const u8 = &.{},
+    extensions: []const []const u8 = &.{},
+    mime_types: []const []const u8 = &.{},
+    internal: bool = false,
+    single_instance: bool = true,
+    options: []const AnalyzerOption = &.{},
 
     pub fn call(self: Analyzer, run: *const run_mod.Run) sdk.Error!void {
         return self.run(run);
+    }
+
+    pub fn withLabel(self: Analyzer, label: []const u8) Analyzer {
+        var copy = self;
+        copy.label = label;
+        return copy;
+    }
+
+    pub fn withTarget(self: Analyzer, target: []const u8) Analyzer {
+        var copy = self;
+        copy.target = target;
+        return copy;
+    }
+
+    pub fn withCategory(self: Analyzer, category: []const u8) Analyzer {
+        var copy = self;
+        copy.category = category;
+        return copy;
+    }
+
+    pub fn withTrigger(self: Analyzer, trigger: []const u8) Analyzer {
+        var copy = self;
+        copy.trigger = trigger;
+        return copy;
+    }
+
+    pub fn withEmits(self: Analyzer, types: []const []const u8) Analyzer {
+        var copy = self;
+        copy.emits = types;
+        return copy;
+    }
+
+    pub fn withProvides(self: Analyzer, keys: []const []const u8) Analyzer {
+        var copy = self;
+        copy.provides = keys;
+        return copy;
+    }
+
+    pub fn withRequires(self: Analyzer, keys: []const []const u8) Analyzer {
+        var copy = self;
+        copy.requires = keys;
+        return copy;
+    }
+
+    pub fn withInputs(self: Analyzer, patterns: []const []const u8) Analyzer {
+        var copy = self;
+        copy.inputs = patterns;
+        return copy;
+    }
+
+    pub fn withExtensions(self: Analyzer, extensions: []const []const u8) Analyzer {
+        var copy = self;
+        copy.extensions = extensions;
+        return copy;
+    }
+
+    pub fn withMimeTypes(self: Analyzer, types: []const []const u8) Analyzer {
+        var copy = self;
+        copy.mime_types = types;
+        return copy;
+    }
+
+    pub fn withOptions(self: Analyzer, options: []const AnalyzerOption) Analyzer {
+        var copy = self;
+        copy.options = options;
+        return copy;
+    }
+
+    pub fn asInternal(self: Analyzer) Analyzer {
+        var copy = self;
+        copy.internal = true;
+        return copy;
+    }
+
+    pub fn multipleInstances(self: Analyzer) Analyzer {
+        var copy = self;
+        copy.single_instance = false;
+        return copy;
+    }
+
+    fn descriptorValue(self: Analyzer) descriptor_mod.Analyzer {
+        return .{
+            .id = self.id,
+            .label = self.label,
+            .target = self.target,
+            .category = self.category,
+            .trigger = self.trigger,
+            .emits = self.emits,
+            .provides = self.provides,
+            .requires = self.requires,
+            .inputs = self.inputs,
+            .extensions = self.extensions,
+            .mime_types = self.mime_types,
+            .internal = self.internal,
+            .single_instance = self.single_instance,
+            .options = self.options,
+        };
     }
 };
 
 /// Builds the analyzer table entry for `id` and the function `analyze`.
 pub fn analyzer(id: []const u8, analyze: *const fn (*const run_mod.Run) sdk.Error!void) Analyzer {
-    return .{ .id = id, .run = analyze };
+    return .{ .id = id, .run = analyze, .label = id };
 }
 
 /// One plugin library: an identity plus every record type and capability it
-/// registers.
-///
-/// A plugin declares exactly one of these as `pub const plugin`:
-///
-/// ```zig
-/// const lc = @import("lovelycarve");
-///
-/// pub const plugin = lc.Plugin{
-///     .id = "org.example.osrelease",
-///     .records = &.{RELEASE_SCHEMA},
-///     .analyzers = &.{lc.analyzer("osrelease", analyze)},
-/// };
-/// ```
-///
-/// `id` must match `plugin.toml`; the host refuses a mismatch, an analyzer the
-/// manifest declares but the library does not register, and record schemas that
-/// differ from the package's `schema.json` (compared by `schemaHash`).
+/// registers. A plugin declares exactly one of these as `pub const plugin`,
+/// then exports the C ABI with `lc.exportPlugin(@This())`.
 pub const Plugin = struct {
     id: []const u8,
-    /// The plugin's own icon, an SVG document embedded in the library (see
-    /// [icon]); [`icons`] holds the palette this repository uses. Every plugin
-    /// carries one, and so does every record type it registers.
+    name: []const u8 = "",
+    version: []const u8 = "",
+    description: ?[]const u8 = null,
+    publisher: ?[]const u8 = null,
+    license: ?[]const u8 = null,
+    requires: Requires = .{},
+    memory: []const u8 = "2GiB",
+    permissions: []const []const u8 = &.{},
+    /// The plugin's own icon, an SVG document embedded in the library. Both
+    /// it and every record type's icon are required by the host.
     icon: []const u8 = "",
-    /// Record types this plugin emits. The built-in `profile.fact` type is
-    /// registered automatically by [`Plugin.allRecords`].
+    /// Record types this plugin emits. `profile.fact` is added automatically.
     records: []const schema.RecordSchema = &.{},
     analyzers: []const Analyzer = &.{},
+    detectors: []const Detector = &.{},
+    /// Legacy filesystem parsers; no longer part of the descriptor.
     parsers: []const filesystem.FileSystemParser = &.{},
 
     /// Every record type, `profile.fact` first, in registration order.
@@ -86,7 +195,8 @@ pub const Plugin = struct {
         return null;
     }
 
-    /// Checks ids and schemas; a plugin that fails is refused at the handshake.
+    /// Checks ids, metadata and schemas; a plugin that fails is refused at
+    /// the handshake and during `--describe`.
     pub fn validate(self: *const Plugin, alloc: std.mem.Allocator) sdk.Error!void {
         if (!validPluginId(self.id)) {
             return sdk.failfmt(
@@ -95,6 +205,18 @@ pub const Plugin = struct {
                 .{self.id},
             );
         }
+        if (!validText(self.name, 256)) return sdk.fail("PLUGIN_INVALID", "plugin name is missing or too long");
+        if (!validText(self.version, 128)) return sdk.fail("PLUGIN_INVALID", "plugin version is missing or too long");
+        if (self.description) |text| {
+            if (!validText(text, 1024)) return sdk.fail("PLUGIN_INVALID", "plugin description is too long");
+        }
+        if (self.publisher) |text| {
+            if (!validText(text, 128)) return sdk.fail("PLUGIN_INVALID", "publisher is too long");
+        }
+        if (self.license) |text| {
+            if (!validText(text, 128)) return sdk.fail("PLUGIN_INVALID", "license is too long");
+        }
+
         const records = try self.allRecords(alloc);
         defer alloc.free(records);
         if (records.len > schema.MAX_RECORD_TYPES) {
@@ -124,6 +246,21 @@ pub const Plugin = struct {
                     .{entry.id},
                 );
             }
+            if (!validText(entry.label, 256)) {
+                return sdk.failfmt("PLUGIN_INVALID", "analyzer {s} has no label", .{entry.id});
+            }
+            if (!validTarget(entry.target)) {
+                return sdk.failfmt("PLUGIN_INVALID", "analyzer {s} has no valid target", .{entry.id});
+            }
+            for (entry.emits) |record_type| {
+                if (findRecord(records, record_type) == null) {
+                    return sdk.failfmt(
+                        "PLUGIN_INVALID",
+                        "analyzer {s} emits unregistered record type {s}",
+                        .{ entry.id, record_type },
+                    );
+                }
+            }
             for (self.analyzers[0..index]) |earlier| {
                 if (std.mem.eql(u8, earlier.id, entry.id)) {
                     return sdk.failfmt(
@@ -145,8 +282,6 @@ pub const Plugin = struct {
                 }
             }
         }
-        // Icons are part of the identity: the host shows them in the plugin
-        // list and the result tree, and refuses a package without them.
         if (std.mem.trim(u8, self.icon, " \t\r\n").len == 0) {
             return sdk.fail("PLUGIN_INVALID", "the plugin declares no icon; give it one with Plugin.icon");
         }
@@ -165,36 +300,14 @@ pub const Plugin = struct {
         }
     }
 
-    /// The `plugin.hello` payload: protocol version, identity, the analyzers
-    /// and filesystems the library implements, its record schemas and their
-    /// hash.
+    /// The `plugin.hello` payload: `{protocol: 3, descriptor: …}`.
     pub fn hello(self: *const Plugin, alloc: std.mem.Allocator) sdk.Error!wire.Value {
         const records = try self.allRecords(alloc);
-
-        const analyzer_values = try alloc.alloc(wire.Value, self.analyzers.len);
-        for (self.analyzers, 0..) |entry, index| {
-            analyzer_values[index] = wire.str(entry.id);
-        }
-        const filesystem_values = try alloc.alloc(wire.Value, self.parsers.len);
-        for (self.parsers, 0..) |parser, index| {
-            filesystem_values[index] = wire.str(parser.filesystem());
-        }
-        const record_values = try alloc.alloc(wire.Value, records.len);
-        for (records, 0..) |entry, index| record_values[index] = try entry.toValue(alloc);
-
-        return value.map(alloc, &.{
-            value.entry("protocol", value.uint(PROTOCOL_VERSION)),
-            value.entry("plugin", value.str(self.id)),
-            value.entry("sdk", value.str(SDK_VERSION)),
-            value.entry("icon", value.str(self.icon)),
-            value.entry("analyzers", .{ .array = analyzer_values }),
-            value.entry("filesystems", .{ .array = filesystem_values }),
-            value.entry("records", .{ .array = record_values }),
-            value.entry("schema_hash", value.str(try schema.schemaHash(alloc, records))),
-        });
+        defer alloc.free(records);
+        return descriptor_mod.helloValue(alloc, try self.descriptorFrom(alloc, records));
     }
 
-    /// [`Plugin.hello`] as the JSON document `schema.json` carries.
+    /// `plugin.hello` as a JSON document, for tools that inspect a library.
     pub fn helloJson(self: *const Plugin, alloc: std.mem.Allocator) sdk.Error![]u8 {
         const document = try self.hello(alloc);
         return json.writePretty(alloc, document) catch |err| switch (err) {
@@ -202,7 +315,70 @@ pub const Plugin = struct {
             else => sdk.fail("PROTOCOL_ERROR", "could not encode the plugin description"),
         };
     }
+
+    /// The complete `plugin.json`, with the library and the descriptor hash.
+    pub fn pluginJson(self: *const Plugin, alloc: std.mem.Allocator, library: []const u8) sdk.Error![]const u8 {
+        const records = try self.allRecords(alloc);
+        defer alloc.free(records);
+        return descriptor_mod.pluginJson(alloc, try self.descriptorFrom(alloc, records), library);
+    }
+
+    fn descriptorFrom(
+        self: *const Plugin,
+        alloc: std.mem.Allocator,
+        records: []const schema.RecordSchema,
+    ) sdk.Error!descriptor_mod.Descriptor {
+        const analyzers = try alloc.alloc(descriptor_mod.Analyzer, self.analyzers.len);
+        for (self.analyzers, analyzers) |entry, *slot| {
+            slot.* = entry.descriptorValue();
+            if (entry.emits.len == 0) {
+                const emitted = try alloc.alloc([]const u8, self.records.len);
+                for (self.records, emitted) |schema_entry, *target| target.* = schema_entry.record_type;
+                slot.emits = emitted;
+            }
+        }
+        return .{
+            .id = self.id,
+            .name = self.name,
+            .version = self.version,
+            .description = self.description,
+            .publisher = self.publisher,
+            .license = self.license,
+            .requires = self.requires,
+            .memory = self.memory,
+            .permissions = self.permissions,
+            .icon = self.icon,
+            .analyzers = analyzers,
+            .detectors = self.detectors,
+            .records = records,
+        };
+    }
 };
+
+fn findRecord(records: []const schema.RecordSchema, record_type: []const u8) ?schema.RecordSchema {
+    for (records) |entry| {
+        if (std.mem.eql(u8, entry.record_type, record_type)) return entry;
+    }
+    return null;
+}
+
+fn validText(text: []const u8, max: usize) bool {
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    return trimmed.len != 0 and text.len <= max;
+}
+
+fn validTarget(target: []const u8) bool {
+    if (std.mem.eql(u8, target, "evidence") or std.mem.eql(u8, target, "file")) return true;
+    if (std.mem.indexOfScalar(u8, target, '.') == null) return false;
+    const namespace = target[0..std.mem.indexOfScalar(u8, target, '.').?];
+    const kind = target[std.mem.indexOfScalar(u8, target, '.').? + 1 ..];
+    if (namespace.len == 0 or kind.len == 0) return false;
+    for (target) |byte| {
+        const ok = (byte >= 'a' and byte <= 'z') or byte == '.' or byte == '-' or byte == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
 
 /// The manifest's own rule: 1..=128 ASCII letters, digits, '.', '-' or '_'.
 fn validPluginId(id: []const u8) bool {
@@ -221,34 +397,64 @@ fn testAnalyzer(_: *const run_mod.Run) sdk.Error!void {}
 
 const USER_SCHEMA = schema.RecordSchema.new("test.user", "用户", &.{
     schema.Field.new("name", "用户名", .text).asKey(),
-});
+}).withIcon(icons.user);
+
+const described_plugin = Plugin{
+    .id = "com.example.icons",
+    .name = "图标测试",
+    .version = "1.0.0",
+    .icon = icons.plugin,
+    .records = &.{USER_SCHEMA},
+    .analyzers = &.{analyzer("user", testAnalyzer)
+        .withLabel("用户")
+        .withTarget("os.linux")
+        .withEmits(&.{"test.user"})},
+};
 
 test "icons are part of the plugin identity" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const alloc = arena_state.allocator();
 
-    const described = Plugin{
-        .id = "com.example.icons",
-        .icon = icons.plugin,
-        .records = &.{USER_SCHEMA.withIcon(icons.user)},
-        .analyzers = &.{analyzer("user", testAnalyzer)},
-    };
+    const described = described_plugin;
     try described.validate(alloc);
 
-    const no_plugin_icon = Plugin{ .id = described.id, .records = described.records };
+    const no_plugin_icon = Plugin{ .id = described.id, .name = described.name, .version = described.version, .records = described.records, .analyzers = described.analyzers };
     try testing.expectEqual(@as(sdk.Error, error.Fault), no_plugin_icon.validate(alloc));
     try testing.expectEqualStrings("PLUGIN_INVALID", sdk.codeOf(error.Fault));
     try testing.expect(std.mem.indexOf(u8, sdk.messageOf(error.Fault), "no icon") != null);
     sdk.clear();
 
-    const no_record_icon = Plugin{ .id = described.id, .icon = icons.plugin, .records = &.{USER_SCHEMA} };
+    const no_record_icon = Plugin{ .id = described.id, .name = described.name, .version = described.version, .icon = icons.plugin, .records = &.{schema.RecordSchema.new("test.user", "用户", &.{
+        schema.Field.new("name", "用户名", .text).asKey(),
+    })}, .analyzers = described.analyzers };
     try testing.expectEqual(@as(sdk.Error, error.Fault), no_record_icon.validate(alloc));
     try testing.expect(std.mem.indexOf(u8, sdk.messageOf(error.Fault), "test.user") != null);
     sdk.clear();
 
-    const bad_icon = Plugin{ .id = described.id, .icon = "<svg/>", .records = described.records };
+    const bad_icon = Plugin{ .id = described.id, .name = described.name, .version = described.version, .icon = "<svg/>", .records = described.records, .analyzers = described.analyzers };
     try testing.expectEqual(@as(sdk.Error, error.Fault), bad_icon.validate(alloc));
     try testing.expectEqualStrings("PLUGIN_INVALID", sdk.codeOf(error.Fault));
     sdk.clear();
+}
+
+test "hello and plugin.json use descriptor format 3" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    const described = described_plugin;
+    try described.validate(alloc);
+    const hello = try described.hello(alloc);
+    try testing.expectEqual(@as(u64, 3), hello.get("protocol").?.uint);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.get("format").?.uint);
+    try testing.expectEqualStrings("com.example.icons", descriptor.getString("id").?);
+    try testing.expect(descriptor.get("library") == null);
+    try testing.expect(descriptor.get("hash") == null);
+
+    const document = try described.pluginJson(alloc, "icons");
+    try testing.expect(std.mem.indexOf(u8, document, "\"format\": 3") != null);
+    try testing.expect(std.mem.indexOf(u8, document, "\"library\": \"icons\"") != null);
+    try testing.expect(std.mem.indexOf(u8, document, "\"hash\": \"fnv1a64:") != null);
 }

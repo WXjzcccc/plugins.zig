@@ -1,4 +1,4 @@
-//! LovelyCarve plugin SDK for Zig — LPP v2 over the C ABI v1, behind one
+//! LovelyCarve plugin SDK for Zig — LPP v3 over the C ABI v1, behind one
 //! import:
 //!
 //! ```zig
@@ -37,8 +37,14 @@ pub const abi = @import("abi.zig");
 /// The MessagePack subset LPP frames use, plus the dynamic `Value` type.
 pub const wire = @import("wire.zig");
 
-/// JSON output for `schema.json` (`lc-plugin-host --describe`).
+/// JSON output for `plugin.json` and `plugin.hello`.
 pub const json = @import("json.zig");
+
+/// Descriptor format 3: `plugin.json`, `plugin.hello` and the hash.
+pub const descriptor = @import("descriptor.zig");
+pub const Detector = descriptor.Detector;
+pub const AnalyzerOption = descriptor.AnalyzerOption;
+pub const Requires = descriptor.Requires;
 
 /// Payload helpers: field lookup, optionals, ranges, byte replies.
 pub const value = @import("value.zig");
@@ -51,7 +57,7 @@ pub const Fault = errorcodes.Fault;
 /// `splitLines` / `decodeLossy` for parsers of text evidence.
 pub const text = @import("text.zig");
 
-/// LPP v2 method names, limits and payload types (`run.start`, `file.*`, ...).
+/// LPP v3 method names, limits and payload types (`run.start`, `file.*`, ...).
 pub const protocol = @import("protocol.zig");
 
 /// Icon checks: the SVG documents a plugin and its record types carry.
@@ -141,13 +147,14 @@ pub const testing = @import("testing.zig");
 pub const MAX_HOST_READ: usize = 4 * 1024 * 1024;
 
 /// The LPP protocol version this SDK speaks.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = protocol.VERSION;
 
 test {
     // Pull every module's tests into `zig build test`.
     _ = abi;
     _ = wire;
     _ = json;
+    _ = descriptor;
     _ = value;
     _ = errorcodes;
     _ = text;

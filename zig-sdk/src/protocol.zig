@@ -1,4 +1,4 @@
-//! LPP v2 method names, limits and payloads, shared by the SDK, the host and
+//! LPP v3 method names, limits and payloads, shared by the SDK, the host and
 //! LovelyCarve.
 //!
 //! Payloads are MessagePack maps keyed by field name (the Rust SDK writes them
@@ -22,7 +22,7 @@ const wire = @import("wire.zig");
 const sdk = @import("error.zig");
 
 /// The LPP version this SDK speaks.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// Largest byte count one file.read returns.
 pub const MAX_READ: u64 = 4 * 1024 * 1024;
@@ -41,7 +41,9 @@ pub const MAX_SOURCE_READV_RANGES: usize = 128;
 /// Most bytes of one source.readv.
 pub const MAX_SOURCE_READV_BYTES: u64 = 8 * 1024 * 1024 - 4096;
 
-/// Every LPP v2 method name.
+/// Every LPP v3 method name. `fs.*` and `source.*` were removed from the
+/// protocol; the legacy modules remain in the tree only until they can be
+/// deleted without breaking standalone builds.
 pub const method = struct {
     pub const hello = "plugin.hello";
     pub const shutdown = "plugin.shutdown";
@@ -50,6 +52,9 @@ pub const method = struct {
     pub const run_emit = "run.emit";
     pub const run_warn = "run.warn";
     pub const run_progress = "run.progress";
+    pub const run_blob = "run.blob";
+
+    pub const records_read = "records.read";
 
     pub const file_read = "file.read";
     pub const file_readv = "file.readv";
@@ -61,9 +66,17 @@ pub const method = struct {
     pub const view_list = "view.list";
     pub const view_find = "view.find";
 
-    pub const source_info = "source.info";
-    pub const source_read = "source.read";
-    pub const source_readv = "source.readv";
+    pub const sqlite_open = "sqlite.open";
+    pub const sqlite_query = "sqlite.query";
+    pub const sqlite_deleted = "sqlite.deleted";
+    pub const sqlite_close = "sqlite.close";
+    pub const text_open = "text.open";
+    pub const text_lines = "text.lines";
+    pub const text_close = "text.close";
+    pub const plist_read = "plist.read";
+    pub const registry_open = "registry.open";
+    pub const registry_key = "registry.key";
+    pub const registry_close = "registry.close";
 };
 
 /// An empty MessagePack map, for payload fields that default to an empty map.
@@ -356,44 +369,44 @@ pub const ViewInfo = struct {
     }
 };
 
-/// What a run looks at.
-pub const Target = union(enum) {
-    /// The run's inputs are the files to analyze.
-    files,
-    /// One detected operating system, its volumes mounted in one tree.
-    system: ViewInfo,
-    /// Every volume of the evidence, each a top-level directory named by its
-    /// volume key.
-    evidence: ViewInfo,
+/// What a run looks at: a detected system (`os.linux`), a detected target
+/// (`app.chrome`), the whole evidence (`evidence`) or a selected file (`file`).
+pub const TargetInfo = struct {
+    kind: []const u8,
+    id: []const u8 = "",
+    label: []const u8 = "",
+    /// The system a detector found this target under, when any.
+    parent: ?[]const u8 = null,
+    /// The target's directory inside its view.
+    root: ?[]const u8 = null,
 
-    pub fn fromValue(value: wire.Value) sdk.Error!Target {
+    pub fn fromValue(value: wire.Value) sdk.Error!TargetInfo {
         return fromValueWith(decoder(), value);
     }
 
-    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!Target {
-        const kind = try requiredString(value, "kind");
-        if (std.mem.eql(u8, kind, "files")) return .files;
-        if (std.mem.eql(u8, kind, "system")) {
-            return .{ .system = try ViewInfo.fromValueWith(alloc, try requiredObject(value, "view")) };
-        }
-        if (std.mem.eql(u8, kind, "evidence")) {
-            return .{ .evidence = try ViewInfo.fromValueWith(alloc, try requiredObject(value, "view")) };
-        }
-        return sdk.failfmt("INVALID_PARAMS", "target kind {s} is unknown", .{kind});
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!TargetInfo {
+        _ = alloc;
+        return .{
+            .kind = try requiredString(value, "kind"),
+            .id = optionalString(value, "id") orelse "",
+            .label = optionalString(value, "label") orelse "",
+            .parent = optionalString(value, "parent"),
+            .root = optionalString(value, "root"),
+        };
     }
 
-    pub fn toValue(self: Target, alloc: std.mem.Allocator) wire.Error!wire.Value {
-        return switch (self) {
-            .files => wire.mapOf(alloc, &.{wire.entry("kind", wire.str("files"))}),
-            .system => |info| wire.mapOf(alloc, &.{
-                wire.entry("kind", wire.str("system")),
-                wire.entry("view", try info.toValue(alloc)),
-            }),
-            .evidence => |info| wire.mapOf(alloc, &.{
-                wire.entry("kind", wire.str("evidence")),
-                wire.entry("view", try info.toValue(alloc)),
-            }),
-        };
+    pub fn toValue(self: TargetInfo, alloc: std.mem.Allocator) wire.Error!wire.Value {
+        return wire.mapOf(alloc, &.{
+            wire.entry("kind", wire.str(self.kind)),
+            wire.entry("id", wire.str(self.id)),
+            wire.entry("label", wire.str(self.label)),
+            wire.entry("parent", stringOrNull(self.parent)),
+            wire.entry("root", stringOrNull(self.root)),
+        });
+    }
+
+    pub fn isFile(self: TargetInfo) bool {
+        return std.mem.eql(u8, self.kind, "file");
     }
 };
 
@@ -401,8 +414,10 @@ pub const Target = union(enum) {
 pub const RunStart = struct {
     run_id: []const u8,
     analyzer: []const u8,
-    target: Target,
-    /// Files the host resolved for the run: the selected file of a files run,
+    target: TargetInfo,
+    /// The system or evidence view; absent for a file target.
+    view: ?ViewInfo = null,
+    /// Files the host resolved for the run: the selected file of a file run,
     /// or the matches of the analyzer's declared inputs.
     inputs: []const FileInfo = &.{},
     options: wire.Value = empty_map,
@@ -419,10 +434,15 @@ pub const RunStart = struct {
         const items = arrayOr(value, "inputs");
         const inputs = try alloc.alloc(FileInfo, items.len);
         for (items, inputs) |item, *slot| slot.* = try FileInfo.fromValueWith(alloc, item);
+        const view: ?ViewInfo = switch (value.get("view") orelse .nil) {
+            .map => |map| try ViewInfo.fromValueWith(alloc, .{ .map = map }),
+            else => null,
+        };
         return .{
             .run_id = try requiredString(value, "run_id"),
             .analyzer = try requiredString(value, "analyzer"),
-            .target = try Target.fromValueWith(alloc, try requiredObject(value, "target")),
+            .target = try TargetInfo.fromValueWith(alloc, try requiredObject(value, "target")),
+            .view = view,
             .inputs = inputs,
             .options = objectOr(value, "options"),
             .profile = objectOr(value, "profile"),
@@ -437,6 +457,7 @@ pub const RunStart = struct {
             wire.entry("run_id", wire.str(self.run_id)),
             wire.entry("analyzer", wire.str(self.analyzer)),
             wire.entry("target", try self.target.toValue(alloc)),
+            wire.entry("view", if (self.view) |info| try info.toValue(alloc) else .nil),
             wire.entry("inputs", .{ .array = inputs }),
             wire.entry("options", self.options),
             wire.entry("profile", self.profile),
@@ -639,7 +660,8 @@ test "run.start round-trips through values" {
     const start = RunStart{
         .run_id = "run-1",
         .analyzer = "base",
-        .target = .{ .system = view },
+        .target = .{ .kind = "os.linux", .id = "linux@part:0", .label = "Kali" },
+        .view = view,
         .inputs = try alloc.dupe(FileInfo, &.{.{
             .file_id = "f1",
             .name = "os-release",
@@ -660,12 +682,14 @@ test "run.start round-trips through values" {
     try testing.expectEqualStrings("run-1", decoded.run_id);
     try testing.expectEqualStrings("base", decoded.analyzer);
     try testing.expectEqualStrings("zh-CN", decoded.locale);
+    try testing.expectEqualStrings("os.linux", decoded.target.kind);
+    try testing.expectEqualStrings("linux@part:0", decoded.target.id);
     try testing.expectEqual(@as(usize, 1), decoded.inputs.len);
     try testing.expectEqualStrings("etc/os-release", decoded.inputs[0].root_path.?);
-    const system = decoded.target.system.system.?;
+    const system = decoded.view.?.system.?;
     try testing.expectEqualStrings("2024.1", system.version.?);
-    try testing.expectEqual(@as(usize, 2), decoded.target.system.mounts.len);
-    try testing.expectEqualStrings("part:1", decoded.target.system.mounts[1].root);
+    try testing.expectEqual(@as(usize, 2), decoded.view.?.mounts.len);
+    try testing.expectEqualStrings("part:1", decoded.view.?.mounts[1].root);
     try testing.expectEqualStrings(
         "users",
         decoded.options.get("items").?.array[0].string,
@@ -673,14 +697,23 @@ test "run.start round-trips through values" {
     try testing.expectEqual(0, decoded.profile.map.len);
 }
 
-test "files target decodes from a bare kind" {
+test "file target has no view" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const alloc = arena_state.allocator();
 
-    const value = try wire.mapOf(alloc, &.{wire.entry("kind", wire.str("files"))});
-    const target = try Target.fromValueWith(alloc, value);
-    try testing.expectEqual(Target.files, target);
+    const value = try wire.mapOf(alloc, &.{
+        wire.entry("run_id", wire.str("run-2")),
+        wire.entry("analyzer", wire.str("apkfile")),
+        wire.entry("target", try wire.mapOf(alloc, &.{
+            wire.entry("kind", wire.str("file")),
+            wire.entry("id", wire.str("node-7")),
+            wire.entry("label", wire.str("sample.apk")),
+        })),
+    });
+    const start = try RunStart.fromValueWith(alloc, value);
+    try testing.expect(start.target.isFile());
+    try testing.expect(start.view == null);
 }
 
 test "missing optional fields default" {
@@ -745,7 +778,10 @@ test "the allocator-free decoder borrows from the value" {
     const value = try wire.mapOf(alloc, &.{
         wire.entry("run_id", wire.str("run-9")),
         wire.entry("analyzer", wire.str("base")),
-        wire.entry("target", try wire.mapOf(alloc, &.{wire.entry("kind", wire.str("files"))})),
+        wire.entry("target", try wire.mapOf(alloc, &.{
+            wire.entry("kind", wire.str("evidence")),
+            wire.entry("id", wire.str("")),
+        })),
         wire.entry("inputs", try wire.arrayOf(alloc, &.{
             try wire.mapOf(alloc, &.{
                 wire.entry("file_id", wire.str("f1")),

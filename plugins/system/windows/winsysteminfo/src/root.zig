@@ -1,4 +1,4 @@
-//! LovelyCarve Windows registry analyzer plugin (LPP v2, SDK 0.3.0).
+//! LovelyCarve Windows registry analyzer plugin (LPP v3, SDK 0.4.0).
 //!
 //! Port of ForensicsTool's registry analysis (`analyzers/winreg`): from the
 //! SYSTEM, SOFTWARE, SAM and NTUSER-class hives of an evidence item it
@@ -13,19 +13,36 @@ const lc = @import("lovelycarve");
 const analyzers = @import("plugin/run.zig");
 const records = @import("plugin/records.zig");
 
-/// Must match `id` in plugin.toml.
+/// Declared as `id` in plugin.json.
 pub const PLUGIN_ID = "com.wxjzc.winsysteminfo";
 
-/// Must match the analyzer id in plugin.toml.
+/// Declared as an analyzer id in plugin.json.
 pub const EVIDENCE_ANALYZER = "winsysteminfoevidence";
+
+const DESCRIPTOR_NAME = "Windows 系统信息";
+const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_DESCRIPTION = "Windows 系统信息：系统版本、网卡、用户与默认浏览器";
+const DESCRIPTOR_PUBLISHER = "WXjzcccc";
+const DESCRIPTOR_LICENSE = "MIT";
+const OPTIONS_WINSYSTEMINFOEVIDENCE = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "sysinfo", .label = "系统信息" }, .{ .id = "netinfo", .label = "网卡信息" }, .{ .id = "userinfo", .label = "用户信息" }, .{ .id = "browser", .label = "默认浏览器" } } },
+};
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .name = DESCRIPTOR_NAME,
+    .version = DESCRIPTOR_VERSION,
+    .description = DESCRIPTOR_DESCRIPTION,
+    .publisher = DESCRIPTOR_PUBLISHER,
+    .license = DESCRIPTOR_LICENSE,
     .icon = @embedFile("icons/system.svg"),
     .records = &records.all,
-    .analyzers = &.{
-        lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),
-    },
+    .analyzers = &.{lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence)
+        .withLabel("Windows 系统信息")
+        .withTarget("evidence")
+        .withCategory("baseinfo")
+        .withInputs(&.{ "Windows/System32/config/SYSTEM", "Windows/System32/config/SOFTWARE", "Windows/System32/config/SAM", "**/NTUSER.DAT" })
+        .withOptions(&OPTIONS_WINSYSTEMINFOEVIDENCE)},
 };
 
 comptime {
@@ -58,18 +75,20 @@ test "the handshake advertises the analyzer and every record type" {
     const alloc = arena_state.allocator();
 
     const hello = try lc.testing.describe(alloc, &table);
-    try testing.expectEqual(@as(u64, 2), hello.getUint("protocol").?);
-    try testing.expectEqualStrings(PLUGIN_ID, hello.getString("plugin").?);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings(PLUGIN_ID, descriptor.getString("id").?);
 
-    const advertised = hello.get("analyzers").?.array;
+    const advertised = descriptor.get("analyzers").?.array;
     try testing.expectEqual(@as(usize, 1), advertised.len);
-    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].string);
+    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].getString("id").?);
 
     // profile.fact is registered for every plugin; ours follow it.
-    const schemas = hello.get("records").?.array;
+    const schemas = descriptor.get("records").?.array;
     try testing.expectEqual(records.all.len + 1, schemas.len);
     try testing.expectEqualStrings("profile.fact", schemas[0].getString("type").?);
-    try testing.expect(std.mem.startsWith(u8, hello.getString("schema_hash").?, "fnv1a64:"));
+    try testing.expect(descriptor.get("hash") == null);
 }
 
 fn missing(

@@ -195,7 +195,7 @@ pub const FileRef = struct {
     /// lease that keeps it alive; release it with
     /// [`MaterializedFile.release`].
     ///
-    /// Requires the `file_materialize` permission in `plugin.toml`.
+    /// Requires the `file_materialize` permission in the descriptor.
     pub fn materialize(self: FileRef) sdk.Error!MaterializedFile {
         const reply = try self.ctx.callHost(protocol.method.file_materialize, try value.map(
             self.ctx.arena,

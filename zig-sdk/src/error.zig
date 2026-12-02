@@ -1,4 +1,4 @@
-//! LPP v2 errors: a stable machine-readable `code` plus a human-readable
+//! LPP v3 errors: a stable machine-readable `code` plus a human-readable
 //! `message`, carried across the ABI as the `{code, message}` map of a
 //! `STATUS_ERROR` reply.
 //!
@@ -9,7 +9,7 @@
 //! get their own error value, so plugin code can `switch` on them without
 //! reading the slot.
 //!
-//! Codes are the uppercase LPP v2 names the host matches on (`CANCELLED`,
+//! Codes are the uppercase LPP v3 names the host matches on (`CANCELLED`,
 //! `INVALID_PARAMS`, …); they are the same strings `plugins/sdk/src/error.rs`
 //! produces.
 
@@ -38,8 +38,8 @@ pub const Error = error{
     Panic,
     /// A record value does not match its schema.
     InvalidRecord,
-    /// The analyzer emitted a record type it never registered.
-    UnknownRecordType,
+    /// The analyzer emitted a record type its analyzer never declared.
+    UndeclaredRecordType,
 };
 
 pub const Fault = struct {
@@ -150,7 +150,7 @@ pub fn codeOf(err: Error) []const u8 {
         error.HostError => "HOST_ERROR",
         error.Panic => "PLUGIN_PANIC",
         error.InvalidRecord => "INVALID_RECORD",
-        error.UnknownRecordType => "UNKNOWN_RECORD_TYPE",
+        error.UndeclaredRecordType => "UNDECLARED_RECORD_TYPE",
     };
 }
 
@@ -179,7 +179,7 @@ pub fn messageOf(err: Error) []const u8 {
         error.HostError => "host call failed",
         error.Panic => "plugin panicked",
         error.InvalidRecord => "record does not match its schema",
-        error.UnknownRecordType => "record type is not registered",
+        error.UndeclaredRecordType => "record type is not declared by this analyzer",
     };
 }
 

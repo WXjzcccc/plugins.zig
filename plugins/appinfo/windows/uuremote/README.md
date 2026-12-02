@@ -78,7 +78,7 @@ JWT 凭据是 base64url 编码的明文载荷，属标准解析而非解密：�
 
 - INI/JSON 文本单文件读取上限 32 MiB（`MAX_TEXT_FILE`），超出记 WARN 跳过。
 - 注册表 hive **不设上限**：真实用户 hive 常见数百 MB；峰值约为 hive 的 2-3 倍
-  （读取缓冲 + regf 镜像副本），由 `plugin.toml` 的 `memory = "2GiB"` 兜底。
+  （读取缓冲 + regf 镜像副本），由 `plugin.json` 的 `memory = "2GiB"` 兜底。
 - 文件缓冲走 libc 分配器，解析值用每文件 arena，产出值进入 run arena。
 
 ## 构建与验证

@@ -1,4 +1,4 @@
-# MobaXterm 凭据分析插件（LPP v2 / SDK 0.2.0）
+# MobaXterm 凭据分析插件（LPP v3 / SDK 0.4.0）
 
 把 ForensicsTool 的 MobaXterm 提取（`analyzers/extractor/tool/mobaTool.go`）的
 **注册表部分**复刻为 LovelyCarve 插件：MobaXterm 把保存的会话密码（`P` 值）和
@@ -53,7 +53,7 @@
 ```sh
 zig build test                 # 单元测试（解析核心 + 插件层，含假宿主端到端）
 zig build                      # ReleaseSafe 动态库 -> zig-out/lib/mobaxtermanalyzer.dll
-zig build schema               # 从库导出 zig-out/schema.json
+zig build descriptor               # 从库导出 zig-out/plugin.json
 zig build package              # -> ../../../../dist/<id>-<version>-<platform>.lcpkg
 zig build probe                # 开发工具 -> zig-out/bin/probe.exe
 ```

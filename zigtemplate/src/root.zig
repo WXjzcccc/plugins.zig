@@ -1,4 +1,4 @@
-//! A minimal LovelyCarve plugin (LPP v2) built on the shared Zig SDK.
+//! A minimal LovelyCarve plugin (LPP v3) built on the shared Zig SDK.
 //!
 //! It does exactly one thing: read `etc/os-release` from a Linux evidence
 //! image and emit one record per reported field. `analyze` below is the whole
@@ -10,7 +10,7 @@
 //!
 //!   zig build test                     # unit tests, with a fake host
 //!   zig build -Doptimize=ReleaseSafe   # zig-out/lib/zigtemplate.dll
-//!   zig build schema                   # zig-out/schema.json from the library
+//!   zig build descriptor               # zig-out/plugin.json from the library
 //!   zig build package                  # zig-out/<id>-<version>-<platform>.lcpkg
 
 const std = @import("std");
@@ -18,11 +18,11 @@ const lc = @import("lovelycarve");
 
 // ------------------------------------------------------------------ identity
 
-/// Must match `id` in plugin.toml. The host refuses a package whose manifest
+/// Declared as `id` in the generated plugin.json. The host refuses a package whose descriptor
 /// id and `plugin.hello` id disagree.
 const PLUGIN_ID = "com.wxjzc.zigtemplate";
 
-/// Must match `[[analyzer]] id` in plugin.toml. Analyzer ids are lowercase
+/// Declared as an analyzer id in plugin.json. Analyzer ids are lowercase
 /// identifiers (a-z, 0-9, _) on both sides of the handshake — a dotted id is a
 /// record-type rule, not an analyzer rule.
 const ANALYZER_ID = "zigtemplateosrelease";
@@ -65,12 +65,30 @@ const RELEASE_SCHEMA = lc.RecordSchema.new(RELEASE_TYPE, "系统信息", &.{
 
 /// The one thing the host looks for: identity, the record types this library
 /// emits and the analyzers it implements. The manifest's analyzer list must
-/// match `analyzers`; the exported `schema.json` must match `records`.
+/// match `analyzers`; the generated `plugin.json` must match `records`.
+const DESCRIPTOR_NAME = "模板";
+const DESCRIPTOR_VERSION = "1.0.0";
+const DESCRIPTOR_DESCRIPTION = "模板插件：从 Linux 的 os-release 提取系统标识，作为新插件的起点";
+const DESCRIPTOR_PUBLISHER = "WXjzcccc";
+const DESCRIPTOR_LICENSE = "MIT";
+
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .name = DESCRIPTOR_NAME,
+    .version = DESCRIPTOR_VERSION,
+    .description = DESCRIPTOR_DESCRIPTION,
+    .publisher = DESCRIPTOR_PUBLISHER,
+    .license = DESCRIPTOR_LICENSE,
+    .memory = "512MiB",
     .icon = @embedFile("icons/template.svg"),
     .records = &.{RELEASE_SCHEMA},
-    .analyzers = &.{lc.analyzer(ANALYZER_ID, analyze)},
+    .analyzers = &.{
+        lc.analyzer(ANALYZER_ID, analyze)
+            .withLabel("系统信息（模板）")
+            .withTarget("os.linux")
+            .withCategory("baseinfo")
+            .withInputs(&RELEASE_PATHS),
+    },
 };
 
 comptime {
@@ -302,9 +320,11 @@ const Fixture = struct {
             lc.wire.entry("run_id", lc.wire.str("run-1")),
             lc.wire.entry("analyzer", lc.wire.str(analyzer)),
             lc.wire.entry("target", try lc.wire.mapOf(alloc, &.{
-                lc.wire.entry("kind", lc.wire.str("system")),
-                lc.wire.entry("view", view),
+                lc.wire.entry("kind", lc.wire.str("os.linux")),
+                lc.wire.entry("id", lc.wire.str("linux@part:0")),
+                lc.wire.entry("label", lc.wire.str("Test Linux")),
             })),
+            lc.wire.entry("view", view),
             lc.wire.entry("locale", lc.wire.str("zh-CN")),
         });
         return lc.testing.callOk(alloc, &self.table, 2, "run.start", params);
@@ -317,17 +337,18 @@ test "the handshake advertises the plugin, its analyzer and its records" {
     defer fixture.deinit();
 
     const hello = try lc.testing.describe(fixture.arena(), &fixture.table);
-    try testing.expectEqual(@as(u64, 2), hello.getUint("protocol").?);
-    try testing.expectEqualStrings(PLUGIN_ID, hello.getString("plugin").?);
-    try testing.expectEqualStrings(lc.plugin_mod.SDK_VERSION, hello.getString("sdk").?);
-    try testing.expectEqual(@as(usize, 0), hello.get("filesystems").?.array.len);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings(PLUGIN_ID, descriptor.getString("id").?);
+    try testing.expectEqualStrings(lc.descriptor.SDK_VERSION, descriptor.getString("sdk").?);
 
-    const analyzers = hello.get("analyzers").?.array;
+    const analyzers = descriptor.get("analyzers").?.array;
     try testing.expectEqual(@as(usize, 1), analyzers.len);
-    try testing.expectEqualStrings(ANALYZER_ID, analyzers[0].string);
+    try testing.expectEqualStrings(ANALYZER_ID, analyzers[0].getString("id").?);
 
     // `profile.fact` is registered for every plugin; ours follows it.
-    const records = hello.get("records").?.array;
+    const records = descriptor.get("records").?.array;
     try testing.expectEqual(@as(usize, 2), records.len);
     try testing.expectEqualStrings("profile.fact", records[0].getString("type").?);
     try testing.expectEqualStrings(RELEASE_TYPE, records[1].getString("type").?);
@@ -340,8 +361,8 @@ test "the handshake advertises the plugin, its analyzer and its records" {
     try testing.expectEqual(true, fields[0].get("key").?.boolean);
     try testing.expectEqualStrings("path", fields[2].getString("kind").?);
 
-    // The host compares this hash with the package's schema.json.
-    try testing.expect(std.mem.startsWith(u8, hello.getString("schema_hash").?, "fnv1a64:"));
+    // The hash lives in plugin.json; hello reports only the descriptor.
+    try testing.expect(descriptor.get("hash") == null);
 }
 
 test "run.start turns os-release into one record per reported field" {

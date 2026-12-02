@@ -1,11 +1,11 @@
-//! Builds the plugin, its `schema.json` and an installable package.
+//! Builds the plugin, its `plugin.json` and an installable package.
 //!
 //!   zig build                          # ReleaseSafe library into zig-out/lib/
 //!   zig build test                     # unit tests (always Debug)
-//!   zig build schema                   # zig-out/schema.json, from the library
+//!   zig build descriptor                   # zig-out/plugin.json, from the library
 //!   zig build package                  # zig-out/<id>-<version>-<platform>.lcpkg
 //!
-//! The library is named exactly like `library` in plugin.toml
+//! The library name is passed to the descriptor generator
 //! (mobaxtermanalyzer -> mobaxtermanalyzer.dll / libmobaxtermanalyzer.so).
 
 const std = @import("std");
@@ -71,8 +71,8 @@ pub fn build(b: *std.Build) void {
         // which code generator produces them.
         .use_llvm = true,
     });
-    // Zig routes Windows DLLs to bin/ by default; plugin.toml expects the
-    // library next to the manifest, so pin the install directory.
+    // Zig routes Windows DLLs to bin/ by default; plugin.json expects the
+    // library next to the descriptor, so pin the install directory.
     b.getInstallStep().dependOn(&b.addInstallArtifact(library, .{
         .dest_dir = .{ .override = .lib },
     }).step);
@@ -112,12 +112,11 @@ pub fn build(b: *std.Build) void {
     const probe_step = b.step("probe", "Build the registry analysis probe (zig-out/bin/probe)");
     probe_step.dependOn(&probe_install.step);
 
-    // --------------------------------------------------------------- schema
+    // ---------------------------------------------------------- descriptor
 
-    // `src/describe.zig` prints the library's `plugin.hello` as JSON — the same
-    // document `lc-plugin-host --describe` writes. Running it with
-    // addOutputFileArg gives the build system a tracked file to hand to the
-    // packager and to install as zig-out/schema.json.
+    // `src/describe.zig` writes the library's complete `plugin.json`.
+    // Running it with addOutputFileArg gives the build system a tracked file
+    // to hand to the packager and to install as zig-out/plugin.json.
     const describe_module = b.createModule(.{
         .root_source_file = b.path("src/describe.zig"),
         .target = b.graph.host,
@@ -131,10 +130,11 @@ pub fn build(b: *std.Build) void {
         .root_module = describe_module,
     });
     const describe_run = b.addRunArtifact(describe_exe);
-    const schema_path = describe_run.addOutputFileArg("schema.json");
+    describe_run.addArg("mobaxtermanalyzer");
+    const descriptor_path = describe_run.addOutputFileArg("plugin.json");
 
-    const schema_step = b.step("schema", "Write zig-out/schema.json from the library");
-    schema_step.dependOn(&b.addInstallFileWithDir(schema_path, .prefix, "schema.json").step);
+    const descriptor_step = b.step("descriptor", "Write zig-out/plugin.json from the library");
+    descriptor_step.dependOn(&b.addInstallFileWithDir(descriptor_path, .prefix, "plugin.json").step);
 
     // -------------------------------------------------------------- package
 
@@ -153,11 +153,9 @@ pub fn build(b: *std.Build) void {
     pack_run.addArg("--clean");
     pack_run.addArgs(&.{ "--platform", platformName(target.result) });
     pack_run.addArg("--plugin");
-    pack_run.addFileArg(b.path("plugin.toml"));
+    pack_run.addFileArg(descriptor_path);
     pack_run.addArg("--library");
     pack_run.addArtifactArg(library);
-    pack_run.addArg("--schema");
-    pack_run.addFileArg(schema_path);
     // Optional: pack.zig skips a locales/ directory that does not exist. It is
     // passed as a plain argument (not addDirectoryArg) so a plugin without
     // translations does not fail the step, and the step always runs anyway.

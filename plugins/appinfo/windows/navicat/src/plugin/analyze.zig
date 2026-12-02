@@ -12,7 +12,7 @@ const hive_mod = @import("../core/hive.zig");
 const navicat = @import("../core/navicat.zig");
 const records = @import("records.zig");
 
-/// Largest hive read per run; plugin.toml caps the process at 2 GiB.
+/// Largest hive read per run; the descriptor caps the process at 2 GiB.
 pub const MAX_HIVE_SIZE: u64 = 1024 * 1024 * 1024;
 
 /// The display path of a file: its path inside the run's view, else the path

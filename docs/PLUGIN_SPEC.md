@@ -1,8 +1,10 @@
 # LovelyCarve 插件规范（plugins.zig）
 
-协议机制、宿主行为与 LPP 帧格式见[《LovelyCarve 插件协议（LPP）v2》](PLUGIN_PROTOCOL.md)。
+协议机制、宿主行为与 LPP 帧格式见[《LovelyCarve 插件协议》](PLUGIN_PROTOCOL.md)：本仓库使用 LPP 3、描述格式 3（SDK 0.4）。
 本规范约束**本仓库**写插件的方式：目录与分类、记录的来源、版本、构建与质量要求。
 新建或修改插件前先读完本文；协议文档管"宿主允许什么"，本文管"仓库要求什么"。
+
+当前 Zig SDK 实现协议的核心路径：格式 3 描述与哈希、`plugin.hello`、TargetInfo/ViewInfo、记录流、视图与文件句柄。协议中的宿主服务（SQLite / 文本 / plist / 注册表）、`records.read`、`run.blob`、结构化字段类型（`ref` / `file` / `blob` / `geo` / `url`）、特征与媒体展示、声明式插件包与插件市场索引尚未接入；现有插件不使用这些能力，新增插件若需要，必须先扩展 SDK 并补充端到端测试。
 
 ## 一、目录与分类
 
@@ -44,8 +46,8 @@ plugins/
 | 功能更新：新增分析器、记录类型、字段、选项；新增识别能力 | 次版本 +1，补丁位归零 | 1.0.3 → 1.1.0 |
 | 重大/不兼容更新：已发布记录结构或选项语义变更、插件 ID / 记录命名空间变更、最低 SDK 或协议版本提升 | 主版本 +1，其余归零 | 1.1.0 → 2.0.0 |
 
-- `plugin.toml` 的 `version` 与 `build.zig.zon` 的 `.version` 同步修改；安装包名
-  `dist/<id>-<version>-<platform>.lcpkg` 随之变化。
+- 插件源码中的 `DESCRIPTOR_VERSION`、`build.zig.zon` 的 `.version` 与生成的 `plugin.json` 同步修改；
+  安装包名 `dist/<id>-<version>-<platform>.lcpkg` 随之变化。升级 SDK 或协议版本属主版本变更。
 - 发布（`zig build package`）前必须通过 `zig build test`。
 - 打包先清空 `dist/` 再出包（根构建统一清一次，插件目录单独打包自带
   `--clean`）：`dist/` 只保留本次打包的当前版本，不累积历史版本。
@@ -54,7 +56,7 @@ plugins/
 
 1. **身份与命名**：插件 ID 为 `com.wxjzc.<目录名>`，一经发布不可变更（改 ID 视为新插件）；分析器 ID、记录类型 `<目录名>.<类型>`、告警代码前缀（`<大写下划线名>_…`）与代码常量全部与之一致。显示名（`name`）是面向用户的中文名，可随功能演进调整。
 2. **构建集成**：新插件必须在根 `build.zig` 的 `plugins` 表登记（目录、库名、所需辅助库）；仓库根的 `zig build test` / `zig build package` 是一次性验证与打包的唯一权威入口。共享脚本在根 `scripts/`（`pack.zig`、`drive.py`），插件内**不得复制**；插件自己的 `build.zig` 只为单独开发服务，打包行为必须与根构建一致（同样输出根 `dist/`）。
-3. **清单一致性**：`plugin.toml` 的 `id` / `library` / `[[analyzer]]` 必须与代码中的常量一致（握手时宿主逐项校验，不一致直接拒载）；multi 选项留空的语义（全选还是全不选）必须在 README 写明。
+3. **描述一致性**：仓库不再保留 `plugin.toml` / `schema.json`。`lc.Plugin` 是唯一事实来源：身份、版本、分析器目标、输入、选项、记录结构与图标都在代码中声明，`zig build descriptor` 生成 `plugin.json`，`zig build package` 打包这份描述。库报告的 `plugin.hello` 必须属于同一构建；multi 选项留空的语义（全选还是全不选）必须在 README 写明。分析器不显式 `withEmits` 时，描述会声明插件注册的全部记录类型。
 4. **健壮性**：单个输入或单条数据失败用 `run.warn*` 上报并继续，不让整次运行失败；坏文件是告警不是错误。长循环轮询 `run.checkCancelled()`、上报 `run.progress`，结束时 `run.setSummary` 一句话概括运行结果。
 5. **内存**：大文件逐个处理，读入缓冲用 libc 分配器、解析值用每文件 arena，读入上限写成具名常量并在 README 说明（模式见 winsysteminfo / apkanalyzer 的 `analyze.zig`）。
 6. **测试与验证**：`zig build test` 必须覆盖解析核心的单元测试与 `lc.testing` 假宿主的端到端测试；真实样例用 `zig build probe`（或根 `scripts/drive.py` + 真宿主 `lc-plugin-host`）验证过才交付。整次运行的输出可用
@@ -103,7 +105,7 @@ LovelyCarve 日志与 `logs/plugins/<插件 ID>.log`，插件 stderr 同样入�
 - [ ] 目录位置符合第一节，目录名与 ID 一致
 - [ ] 插件与每个记录类型都带图标（`src/icons/*.svg` + `icon` / `withIcon`），同类概念用同一张图形
 - [ ] 记录没有多余的"来源"列；每条记录 `.from(&file)`；例外已在 README 说明
-- [ ] 版本号按第三节调整，`plugin.toml` 与 `build.zig.zon` 一致
+- [ ] 版本号按第三节调整，`DESCRIPTOR_VERSION` 与 `build.zig.zon` 一致，`plugin.json` 重新生成
 - [ ] 日志四类信息齐全（路径、节点、结果、异常），级别与粒度符合第五节
 - [ ] 根 `build.zig` 的 `plugins` 表已登记/更新
 - [ ] `zig build test`（根）全绿；`zig build package` 出包；真宿主端到端跑过

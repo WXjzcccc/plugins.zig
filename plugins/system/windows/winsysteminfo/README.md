@@ -1,4 +1,4 @@
-# Windows 系统信息插件（LPP v2 / SDK 0.2.0）
+# Windows 系统信息插件（LPP v3 / SDK 0.4.0）
 
 把 ForensicsTool 的注册表取证分析（`analyzers/winreg`）复刻为 LovelyCarve 插件：
 从检材中的 **SYSTEM / SOFTWARE / SECURITY / SAM / NTUSER.DAT** 配置单元提取系统
@@ -71,7 +71,7 @@
 ```sh
 zig build test                 # 单元测试（解析核心 + 插件层，含假宿主端到端）
 zig build                      # ReleaseSafe 动态库 -> zig-out/lib/winreganalyzer.dll
-zig build schema               # 从库导出 zig-out/schema.json
+zig build descriptor               # 从库导出 zig-out/plugin.json
 zig build package              # -> ../../../../dist/<id>-<version>-<platform>.lcpkg
 zig build probe                # 开发工具 -> zig-out/bin/probe.exe
 ```
@@ -88,7 +88,7 @@ zig-out/bin/probe.exe ../../../libs/regf.zig/testfiles/SYSTEM \
 用真宿主 `lc-plugin-host` 验证：
 
 ```sh
-# 1) 库自己报的结构必须与包内 schema.json 一致
+# 1) 库报告的 descriptor 必须与包内 plugin.json 的描述一致
 plugins/target/debug/lc-plugin-host.exe --describe --library zig-out/lib/winreganalyzer.dll
 
 # 2) 端到端：脚本扮演 LovelyCarve 那一侧，按真实 hive 应答 file.read

@@ -122,7 +122,7 @@ fn appendRecord(
     const record_type = record.getString("type") orelse "";
     const record_schema = findSchema(schemas, record_type) orelse return sdk.failf(
         alloc,
-        "UNKNOWN_RECORD_TYPE",
+        "UNDECLARED_RECORD_TYPE",
         "record type {s} is not registered with the snapshot's schemas",
         .{record_type},
     );
@@ -688,9 +688,14 @@ const Fixture = struct {
 
     const plugin = plugin_mod.Plugin{
         .id = "com.example.testing",
+        .name = "测试插件",
+        .version = "1.0.0",
         .icon = icon.EXAMPLE_ICON,
         .records = &.{RELEASE_SCHEMA},
-        .analyzers = &.{plugin_mod.analyzer("release", analyze)},
+        .analyzers = &.{plugin_mod.analyzer("release", analyze)
+            .withLabel("系统信息")
+            .withTarget("os.linux")
+            .withEmits(&.{"demo.release"})},
     };
 };
 
@@ -707,23 +712,26 @@ test "a stub drives the handshake and a run.start end to end" {
     const arena = arena_state.allocator();
 
     const hello = try describe(arena, &table);
-    try testing.expectEqual(@as(u64, protocol.VERSION), hello.getUint("protocol").?);
-    try testing.expectEqualStrings("com.example.testing", hello.getString("plugin").?);
-    try testing.expectEqualStrings("0.3.0", hello.getString("sdk").?);
-    // The plugin's own icon travels with the hello; record icons travel with
-    // their schemas.
-    try testing.expectEqualStrings(icon.EXAMPLE_ICON, hello.getString("icon").?);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings("com.example.testing", descriptor.getString("id").?);
+    try testing.expectEqualStrings("0.4.0", descriptor.getString("sdk").?);
+    // The plugin's own icon travels with the descriptor; record icons travel
+    // with their schemas.
+    try testing.expectEqualStrings(icon.EXAMPLE_ICON, descriptor.getString("icon").?);
     try testing.expectEqualStrings(
         icon.EXAMPLE_ICON,
-        hello.get("records").?.array[1].getString("icon").?,
+        descriptor.get("records").?.array[1].getString("icon").?,
     );
-    try testing.expectEqualStrings("release", hello.get("analyzers").?.array[0].string);
-    try testing.expectEqualStrings("demo.release", hello.get("records").?.array[1].getString("type").?);
+    try testing.expectEqualStrings("release", descriptor.get("analyzers").?.array[0].getString("id").?);
+    try testing.expectEqualStrings("demo.release", descriptor.get("records").?.array[1].getString("type").?);
 
     const start = try (protocol.RunStart{
         .run_id = "run-1",
         .analyzer = "release",
-        .target = .{ .system = .{
+        .target = .{ .kind = "os.linux", .id = "linux@part:0", .label = "Linux" },
+        .view = .{
             .view_id = "view-1",
             .label = "Linux",
             .system = .{
@@ -733,7 +741,7 @@ test "a stub drives the handshake and a run.start end to end" {
                 .root = "part:0",
             },
             .mounts = &.{.{ .path = "", .root = "part:0", .source = "root" }},
-        } },
+        },
         .locale = "zh-CN",
     }).toValue(arena);
     const finish = (try callOk(arena, &table, 2, protocol.method.run_start, start)).?;
@@ -858,9 +866,14 @@ const SnapshotFixture = struct {
 
     const plugin = plugin_mod.Plugin{
         .id = "com.example.snapshot",
+        .name = "快照测试",
+        .version = "1.0.0",
         .icon = icon.EXAMPLE_ICON,
         .records = &.{SNAPSHOT_SCHEMA},
-        .analyzers = &.{plugin_mod.analyzer("snapshot", analyze)},
+        .analyzers = &.{plugin_mod.analyzer("snapshot", analyze)
+            .withLabel("快照")
+            .withTarget("os.linux")
+            .withEmits(&.{"demo.snapshot"})},
     };
 };
 
@@ -879,7 +892,8 @@ test "a whole run snapshots as stable text" {
     const start = protocol.RunStart{
         .run_id = "run-1",
         .analyzer = "snapshot",
-        .target = .{ .system = .{
+        .target = .{ .kind = "os.linux", .id = "linux@part:0", .label = "Linux" },
+        .view = .{
             .view_id = "view-1",
             .label = "Linux",
             .system = .{
@@ -889,7 +903,7 @@ test "a whole run snapshots as stable text" {
                 .root = "part:0",
             },
             .mounts = &.{.{ .path = "", .root = "part:0", .source = "root" }},
-        } },
+        },
         .locale = "zh-CN",
     };
     const finish = (try callOk(arena, &table, 2, protocol.method.run_start, try start.toValue(arena))).?;

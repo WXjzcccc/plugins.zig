@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the plugin through the real `lc-plugin-host` (LPP v2).
+"""Drive the plugin through the real `lc-plugin-host` (LPP v3).
 
     python scripts/drive.py <path-to-lc-plugin-host> [path-to-library] [analyzer]
 
@@ -225,21 +225,22 @@ def serve(host_in, host_out, analyzer):
                 "schema_hash": hello.get("schema_hash"),
             }, ensure_ascii=False))
             if hello.get("protocol") != 2:
-                print("handshake failed -> the library does not speak LPP v2")
+                print("handshake failed -> the library does not speak LPP v3")
                 write_frame(host_out, {
-                    "type": "response", "v": 2, "id": 1,
-                    "error": {"code": "PROTOCOL_ERROR", "message": "protocol != 2"},
+                    "type": "response", "v": 3, "id": 1,
+                    "error": {"code": "PROTOCOL_ERROR", "message": "protocol != 3"},
                 })
                 return {"reason": "protocol mismatch", "records": records}
-            write_frame(host_out, {"type": "response", "v": 2, "id": 1, "result": None})
+            write_frame(host_out, {"type": "response", "v": 3, "id": 1, "result": None})
             # The handshake is done; ask for a run. The loader dispatches it on
             # a worker thread, so it interleaves with the plugin's calls back.
             write_frame(host_out, {
-                "type": "request", "v": 2, "id": 2, "method": "run.start",
+                "type": "request", "v": 3, "id": 2, "method": "run.start",
                 "params": {
                     "run_id": "run-1",
                     "analyzer": analyzer,
-                    "target": {"kind": "system", "view": VIEW},
+                    "target": {"kind": "os.linux", "id": "linux@part:0", "label": "Fixture"},
+                    "view": VIEW,
                     "inputs": [],
                     "options": {},
                     "profile": {"timezone": "UTC", "hostname": "zigtemplate"},
@@ -261,36 +262,36 @@ def serve(host_in, host_out, analyzer):
             rid, method, params = message["id"], message["method"], message.get("params") or {}
             if method == "run.emit":
                 records.extend(params.get("records") or [])
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": {"accepted": len(params.get("records") or [])}}
             elif method == "run.progress":
                 progress.append((params.get("current"), params.get("total"), params.get("message")))
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             elif method == "run.warn":
                 warnings.append(params)
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             elif method == "view.stat":
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": NODE if params.get("path") == "etc/os-release" else None}
             elif method == "view.open":
                 # A missing path is `null`: the SDK turns that into "not found"
                 # rather than an error, so the plugin only reads what exists.
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": FILE_INFO if params.get("path") == "etc/os-release" else None}
             elif method == "view.list":
-                reply = {"type": "response", "v": 2, "id": rid, "result": {"nodes": [], "total": 0}}
+                reply = {"type": "response", "v": 3, "id": rid, "result": {"nodes": [], "total": 0}}
             elif method == "view.find":
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": {"paths": ["etc/os-release"], "visited": 1}}
             elif method == "file.read":
                 offset = params.get("offset") or 0
                 length = params.get("length") or 0
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "result": OS_RELEASE[offset:offset + length]}
             elif method == "file.release":
-                reply = {"type": "response", "v": 2, "id": rid, "result": None}
+                reply = {"type": "response", "v": 3, "id": rid, "result": None}
             else:
-                reply = {"type": "response", "v": 2, "id": rid,
+                reply = {"type": "response", "v": 3, "id": rid,
                          "error": {"code": "METHOD_NOT_FOUND", "message": method}}
             write_frame(host_out, reply)
             continue
@@ -325,7 +326,7 @@ def main():
             outcome = serve(proc.stdout, proc.stdin, analyzer)
         finally:
             try:
-                write_frame(proc.stdin, {"type": "request", "v": 2, "id": 4,
+                write_frame(proc.stdin, {"type": "request", "v": 3, "id": 4,
                                          "method": "plugin.shutdown", "params": {}})
                 proc.wait(timeout=10)
             except Exception:

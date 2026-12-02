@@ -1,11 +1,16 @@
-//! Prints the plugin's `plugin.hello` as the JSON document `schema.json`
-//! carries — the same output `lc-plugin-host --describe --library <lib>`
-//! produces, without loading the dynamic library.
+//! Writes the plugin's complete `plugin.json` descriptor from the library
+//! declaration, without loading the dynamic library.
 //!
-//!   zig build schema        # writes zig-out/schema.json
+//! `zig build descriptor` runs it with an output path (`addOutputFileArg`), so
+//! the document is a build artifact:
 //!
-//! The host compares the document with plugin.toml at every handshake, so
-//! it must be regenerated whenever a schema changes.
+//!   zig build descriptor        # writes zig-out/plugin.json
+//!
+//! It cannot be run with `zig run src/describe.zig`: the `plugin` and
+//! `lovelycarve` imports are wired by build.zig.
+//!
+//! The document carries descriptor format 3: identity, analyzers, detectors,
+//! records and the hash computed from the same declaration.
 
 const std = @import("std");
 const lc = @import("lovelycarve");
@@ -19,11 +24,12 @@ pub fn main(init: std.process.Init) !void {
     // The plugin's own validation runs first: a bad id or schema must fail
     // the build, not the handshake.
     try plugin_root.plugin.validate(arena);
-    const document = try plugin_root.plugin.helloJson(arena);
+    const library = if (args.len > 2) args[1] else "plugin";
+    const document = try plugin_root.plugin.pluginJson(arena, library);
 
     const document_with_newline = try std.fmt.allocPrint(arena, "{s}\n", .{document});
 
-    const output = if (args.len > 1) args[1] else null;
+    const output = if (args.len > 2) args[2] else null;
     if (output) |path| {
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = document_with_newline });
     } else {

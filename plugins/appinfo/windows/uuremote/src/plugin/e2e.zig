@@ -156,7 +156,8 @@ pub fn runEvidenceTest() !void {
     const start = lc.protocol.RunStart{
         .run_id = "run",
         .analyzer = "uuremoteevidence",
-        .target = .{ .files = {} },
+        .target = .{ .kind = "evidence" },
+        .view = .{ .view_id = "view", .label = "fixture" },
         .inputs = inputs.items,
     };
     var run = try lc.Run.init(ctx, start, &records.all);

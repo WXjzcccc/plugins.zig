@@ -5,17 +5,16 @@
 //!   zig build package          # empty dist/, then every plugin's .lcpkg -> dist/
 //!
 //! The per-plugin build recipes live here: one table row per plugin, holding
-//! its directory under `plugins/`, the library name from its plugin.toml and
+//! its directory under `plugins/`, the library name from its descriptor and
 //! the helper libraries it imports.
 //! The individual plugin directories keep their own build.zig files for
 //! standalone development (their `package` steps use the same shared
 //! scripts/pack.zig and also write into dist/), but `zig build package` here
 //! is the one-shot build of all installable packages.
 //!
-//! `scripts/pack.zig` stages each package directory (plugin.toml, the library
-//! under its platform file name, schema.json — regenerated from the plugin's
-//! describe tool on every run — and build.json + SHA256SUMS.txt) and archives
-//! it as a STORED ZIP.
+//! `scripts/pack.zig` stages each package directory (plugin.json — regenerated
+//! from the plugin's describe tool on every run — the library under its
+//! platform file name, and build.json) and archives it as a STORED ZIP.
 
 const std = @import("std");
 
@@ -25,7 +24,7 @@ const Plugin = struct {
     /// Directory of the plugin source, relative to the repository root. The
     /// layout mirrors the bundled plugin tree: `plugins/<group>/<plugin>`.
     dir: []const u8,
-    /// The `library` field of the plugin's plugin.toml (artifact name).
+    /// The `library` field of the plugin's descriptor (artifact name).
     library: []const u8,
     /// Whether the plugin's root module imports `regf_zig`.
     regf: bool = false,
@@ -157,7 +156,7 @@ pub fn build(b: *std.Build) void {
             // which code generator produces them.
             .use_llvm = true,
         });
-        // Zig routes Windows DLLs to bin/ by default; plugin.toml expects the
+        // Zig routes Windows DLLs to bin/ by default; plugin.json expects the
         // library under lib/, so pin the install directory.
         b.getInstallStep().dependOn(&b.addInstallArtifact(library, .{
             .dest_dir = .{ .override = .lib },
@@ -182,7 +181,7 @@ pub fn build(b: *std.Build) void {
         });
         test_step.dependOn(&b.addRunArtifact(tests).step);
 
-        // schema.json, regenerated from the plugin on every package run so it
+        // plugin.json, regenerated from the plugin on every package run so it
         // always matches the library that ships.
         const describe_module = b.createModule(.{
             .root_source_file = b.path(b.fmt("{s}/src/describe.zig", .{plugin.dir})),
@@ -197,7 +196,8 @@ pub fn build(b: *std.Build) void {
             .root_module = describe_module,
         });
         const describe_run = b.addRunArtifact(describe_exe);
-        const schema_path = describe_run.addOutputFileArg("schema.json");
+        describe_run.addArg(plugin.library);
+        const descriptor_path = describe_run.addOutputFileArg("plugin.json");
 
         // The installable package, written into dist/ at the repository root.
         const pack_run = b.addRunArtifact(pack_exe);
@@ -205,11 +205,9 @@ pub fn build(b: *std.Build) void {
         pack_run.addArg("dist");
         pack_run.addArgs(&.{ "--platform", platformName(target.result) });
         pack_run.addArg("--plugin");
-        pack_run.addFileArg(b.path(b.fmt("{s}/plugin.toml", .{plugin.dir})));
+        pack_run.addFileArg(descriptor_path);
         pack_run.addArg("--library");
         pack_run.addArtifactArg(library);
-        pack_run.addArg("--schema");
-        pack_run.addFileArg(schema_path);
         pack_run.step.dependOn(&clean_run.step);
         pack_run.has_side_effects = true;
         package_step.dependOn(&pack_run.step);

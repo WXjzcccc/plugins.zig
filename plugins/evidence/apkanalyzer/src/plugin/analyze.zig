@@ -26,7 +26,7 @@ const package_allocator = std.heap.c_allocator;
 /// Largest package read unless the run asks for more.
 ///
 /// The parser holds the whole APK in memory and unpacks single entries on top
-/// of that, while plugin.toml caps the process at 2 GiB; half of that keeps a
+/// of that, while the descriptor caps the process at 2 GiB; half of that keeps a
 /// package plus its scratch buffers inside the limit. The parser's own ceiling
 /// (2 GiB) stays the hard limit, so the max_size option can only lower this.
 pub const DEFAULT_MAX_SIZE: u64 = 1024 * 1024 * 1024;

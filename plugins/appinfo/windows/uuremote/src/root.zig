@@ -1,4 +1,4 @@
-//! LovelyCarve UU远程 analyzer plugin (LPP v2, SDK 0.3.0).
+//! LovelyCarve UU远程 analyzer plugin (LPP v3, SDK 0.4.0).
 //!
 //! Collects the evidence NetEase UU远程 (GameViewer) leaves on a machine:
 //! the account identity with its JWT claims, the internal device
@@ -15,21 +15,37 @@ const lc = @import("lovelycarve");
 const analyzers = @import("plugin/run.zig");
 const records = @import("plugin/records.zig");
 
-/// Must match `id` in plugin.toml.
+/// Declared as `id` in plugin.json.
 pub const PLUGIN_ID = "com.wxjzc.uuremote";
 
-/// Must match the analyzer ids in plugin.toml.
+/// Declared as analyzer ids in plugin.json.
 pub const EVIDENCE_ANALYZER = "uuremoteevidence";
 pub const FILE_ANALYZER = "uuremotefile";
 
+const DESCRIPTOR_NAME = "UU远程分析";
+const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_DESCRIPTION = "UU远程分析：网易UU远程的配置、账号凭据、日志与注册表痕迹";
+const DESCRIPTOR_PUBLISHER = "WXjzcccc";
+const DESCRIPTOR_LICENSE = "MIT";
+
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .name = DESCRIPTOR_NAME,
+    .version = DESCRIPTOR_VERSION,
+    .description = DESCRIPTOR_DESCRIPTION,
+    .publisher = DESCRIPTOR_PUBLISHER,
+    .license = DESCRIPTOR_LICENSE,
     .icon = @embedFile("icons/network.svg"),
     .records = &records.all,
-    .analyzers = &.{
-        lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),
-        lc.analyzer(FILE_ANALYZER, analyzers.files),
-    },
+    .analyzers = &.{ lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence)
+        .withLabel("UU远程分析")
+        .withTarget("evidence")
+        .withCategory("appinfo")
+        .withInputs(&.{ "**/Netease/GameViewer/**/*", "**/AppData/Local/GameViewer/**/*", "**/GameViewer/log/**/*", "**/GameViewer/config/**/*", "**/NTUSER.DAT" }), lc.analyzer(FILE_ANALYZER, analyzers.files)
+        .withLabel("UU远程分析")
+        .withTarget("file")
+        .withCategory("baseinfo")
+        .withExtensions(&.{ "ini", "json", "slog", "conf", "dat" }) },
 };
 
 comptime {
@@ -60,19 +76,21 @@ test "the handshake advertises both analyzers and every record type" {
     const alloc = arena_state.allocator();
 
     const hello = try lc.testing.describe(alloc, &table);
-    try testing.expectEqual(@as(u64, 2), hello.getUint("protocol").?);
-    try testing.expectEqualStrings(PLUGIN_ID, hello.getString("plugin").?);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings(PLUGIN_ID, descriptor.getString("id").?);
 
-    const advertised = hello.get("analyzers").?.array;
+    const advertised = descriptor.get("analyzers").?.array;
     try testing.expectEqual(@as(usize, 2), advertised.len);
-    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].string);
-    try testing.expectEqualStrings(FILE_ANALYZER, advertised[1].string);
+    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].getString("id").?);
+    try testing.expectEqualStrings(FILE_ANALYZER, advertised[1].getString("id").?);
 
     // profile.fact is registered for every plugin; ours follow it.
-    const schemas = hello.get("records").?.array;
+    const schemas = descriptor.get("records").?.array;
     try testing.expectEqual(records.all.len + 1, schemas.len);
     try testing.expectEqualStrings("profile.fact", schemas[0].getString("type").?);
-    try testing.expect(std.mem.startsWith(u8, hello.getString("schema_hash").?, "fnv1a64:"));
+    try testing.expect(descriptor.get("hash") == null);
 }
 
 // An end-to-end run over the real sample files of `testfiles/`: the stub

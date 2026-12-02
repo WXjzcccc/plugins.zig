@@ -11,7 +11,7 @@ const hive_mod = @import("../core/hive.zig");
 const mobaxterm = @import("../core/mobaxterm.zig");
 const records = @import("records.zig");
 
-/// Largest hive read per run; plugin.toml caps the process at 2 GiB.
+/// Largest hive read per run; the descriptor caps the process at 2 GiB.
 pub const MAX_HIVE_SIZE: u64 = 1024 * 1024 * 1024;
 
 /// The run settings read from the analyzer options.

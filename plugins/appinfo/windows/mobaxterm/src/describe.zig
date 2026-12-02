@@ -1,19 +1,16 @@
-//! Prints the plugin's `plugin.hello` as the JSON document `schema.json`
-//! carries — the same output `lc-plugin-host --describe --library <lib>`
-//! produces, without loading the dynamic library.
+//! Writes the plugin's complete `plugin.json` descriptor from the library
+//! declaration, without loading the dynamic library.
 //!
-//! `zig build schema` runs it with an output path (`addOutputFileArg`), so the
-//! document is a build artifact:
+//! `zig build descriptor` runs it with an output path (`addOutputFileArg`), so
+//! the document is a build artifact:
 //!
-//!   zig build schema        # writes zig-out/schema.json
+//!   zig build descriptor        # writes zig-out/plugin.json
 //!
 //! It cannot be run with `zig run src/describe.zig`: the `plugin` and
 //! `lovelycarve` imports are wired by build.zig.
 //!
-//! The document lists the protocol version, the plugin id, the SDK version, the
-//! analyzers and filesystems the library implements, every record schema and
-//! their `schema_hash`. The host compares all of it with plugin.toml at every
-//! handshake, so the file must be regenerated whenever a schema changes.
+//! The document carries descriptor format 3: identity, analyzers, detectors,
+//! records and the hash computed from the same declaration.
 
 const std = @import("std");
 const lc = @import("lovelycarve");
@@ -27,15 +24,15 @@ pub fn main(init: std.process.Init) !void {
     // The plugin's own validation runs first: a bad id or schema must fail the
     // build, not the handshake.
     try plugin_root.plugin.validate(arena);
-    const document = try plugin_root.plugin.helloJson(arena);
+    const library = if (args.len > 2) args[1] else "plugin";
+    const document = try plugin_root.plugin.pluginJson(arena, library);
 
-    // One trailing newline, on both paths: the loader's `--describe` ends its
-    // output with one, so `diff` between the two documents stays clean.
+    // One trailing newline keeps the generated file diff-friendly.
     const document_with_newline = try std.fmt.allocPrint(arena, "{s}\n", .{document});
 
     // The build system appends the output path (`addOutputFileArg`); without
     // one the document goes to stdout.
-    const output = if (args.len > 1) args[1] else null;
+    const output = if (args.len > 2) args[2] else null;
     if (output) |path| {
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = document_with_newline });
     } else {

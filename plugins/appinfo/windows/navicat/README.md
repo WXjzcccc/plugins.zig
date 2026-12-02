@@ -1,4 +1,4 @@
-# Navicat 连接分析插件（LPP v2 / SDK 0.2.0）
+# Navicat 连接分析插件（LPP v3 / SDK 0.4.0）
 
 把 ForensicsTool 的 Navicat 提取（`analyzers/extractor/tool/navicatTool.go`）的
 **注册表部分**复刻为 LovelyCarve 插件：Navicat 把连接配置（主机、端口、用户与
@@ -50,7 +50,7 @@ SQLite 读 `EncryptionPassword`（加密数据库的密码，与原实现一致�
 ```sh
 zig build test                 # 单元测试（解析核心 + 插件层，含假宿主端到端）
 zig build                      # ReleaseSafe 动态库 -> zig-out/lib/navicatanalyzer.dll
-zig build schema               # 从库导出 zig-out/schema.json
+zig build descriptor               # 从库导出 zig-out/plugin.json
 zig build package              # -> ../../../../dist/<id>-<version>-<platform>.lcpkg
 zig build probe                # 开发工具 -> zig-out/bin/probe.exe
 ```

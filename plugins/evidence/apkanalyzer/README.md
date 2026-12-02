@@ -1,4 +1,4 @@
-# APK 分析插件（LPP v2 / SDK 0.2.0）
+# APK 分析插件（LPP v3 / SDK 0.4.0）
 
 把独立项目 `apk_analyzer` 的全部分析能力搬进 LovelyCarve：解析 ZIP 中央目录、
 Android 二进制清单（AXML）、资源表（resources.arsc）、JAR v1 与 APK Signature
@@ -60,7 +60,7 @@ Scheme v2/v3/v3.1 签名，以及权限目录、加固与框架识别、应用�
 ```text
 src/
 ├── root.zig                    插件身份、两个分析器的注册、握手与端到端测试
-├── describe.zig                导出 schema.json（zig build schema）
+├── describe.zig                导出 plugin.json（zig build descriptor）
 ├── probe.zig                   开发工具：解析一个 APK 并逐字段校验记录值
 ├── embeded_asset.zig           内置的权限/加固/框架目录
 ├── assets/data/*.json          上述目录的 JSON 源文件
@@ -85,7 +85,7 @@ src/
 ```sh
 zig build test                 # 单元测试（解析核心 + 插件层，含假宿主端到端）
 zig build                      # ReleaseSafe 动态库 -> zig-out/lib/apkanalyzer.dll
-zig build schema               # 从库导出 zig-out/schema.json
+zig build descriptor               # 从库导出 zig-out/plugin.json
 zig build package              # -> ../../../../dist/<id>-<version>-<platform>.lcpkg
 zig build probe                # 开发工具 -> zig-out/bin/probe.exe
 ```
@@ -93,9 +93,8 @@ zig build probe                # 开发工具 -> zig-out/bin/probe.exe
 用真宿主 `lc-plugin-host` 验证：
 
 ```sh
-# 1) 库自己报的结构必须与包内 schema.json 一致
+# 1) 库报告的 descriptor 必须与包内 plugin.json 的描述一致
 plugins/target/debug/lc-plugin-host.exe --describe --library zig-out/lib/apkanalyzer.dll
-diff <(cat zig-out/schema.json) <(plugins/target/debug/lc-plugin-host.exe --describe --library zig-out/lib/apkanalyzer.dll)
 
 # 2) 端到端：脚本扮演 LovelyCarve 那一侧，按真实 APK 应答 file.read
 python scripts/drive.py plugins/target/debug/lc-plugin-host.exe zig-out/lib/apkanalyzer.dll app.apk
@@ -108,7 +107,7 @@ zig-out/bin/probe.exe app.apk
 ## 装进 LovelyCarve
 
 把 `zig-out/<id>-<version>-<platform>.lcpkg` 拷到目标机器，在「设置 → 插件」里安装
-（CLI 等价于 `plugins create <包路径>`），或直接把包目录放进插件扫描目录。
+（CLI 等价于 `plugin install <包路径>`），或直接把包目录放进插件扫描目录。
 `apkevidence` 会在检材上线后自动运行；`apkfile` 在文件浏览器里选中 APK 后手动发起。
 
 ## 与原始项目的差异

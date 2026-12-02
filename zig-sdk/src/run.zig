@@ -21,7 +21,7 @@
 //!
 //! Records are validated against their schema before they are buffered, so an
 //! analyzer that emits a record type it never registered fails with
-//! UNKNOWN_RECORD_TYPE and a record whose values do not match its fields fails
+//! UNDECLARED_RECORD_TYPE and a record whose values do not match its fields fails
 //! with INVALID_RECORD.
 
 const std = @import("std");
@@ -182,6 +182,7 @@ pub const Run = struct {
     ctx: host.Context,
     run_id: []const u8,
     analyzer: []const u8,
+    target: protocol.TargetInfo,
     view: ?view_mod.View,
     inputs: []const file_mod.FileRef,
     options: Options,
@@ -198,11 +199,7 @@ pub const Run = struct {
         schemas: []const schema.RecordSchema,
     ) sdk.Error!Run {
         const alloc = ctx.arena;
-        const view: ?view_mod.View = switch (start.target) {
-            .files => null,
-            .system => |info| view_mod.View.init(ctx, info),
-            .evidence => |info| view_mod.View.init(ctx, info),
-        };
+        const view: ?view_mod.View = if (start.view) |info| view_mod.View.init(ctx, info) else null;
         const inputs = try alloc.alloc(file_mod.FileRef, start.inputs.len);
         for (start.inputs, inputs) |info, *slot| slot.* = file_mod.FileRef.init(ctx, info);
         const shared = try alloc.create(Shared);
@@ -211,6 +208,7 @@ pub const Run = struct {
             .ctx = ctx,
             .run_id = start.run_id,
             .analyzer = start.analyzer,
+            .target = start.target,
             .view = view,
             .inputs = inputs,
             .options = Options.init(start.options),
@@ -227,6 +225,11 @@ pub const Run = struct {
 
     pub fn analyzerId(self: *const Run) []const u8 {
         return self.analyzer;
+    }
+
+    /// The target of this run: kind, stable id, label, parent and root.
+    pub fn targetInfo(self: *const Run) protocol.TargetInfo {
+        return self.target;
     }
 
     /// The system or evidence view; null for a run over files.
@@ -395,8 +398,8 @@ pub const Run = struct {
     ) sdk.Error!void {
         const record_schema = self.findSchema(record_type) orelse return sdk.failf(
             self.ctx.arena,
-            "UNKNOWN_RECORD_TYPE",
-            "record type {s} is not registered with Plugin.records",
+            "UNDECLARED_RECORD_TYPE",
+            "record type {s} is not declared by this analyzer",
             .{record_type},
         );
         record_schema.validateValues(values) catch |err| switch (err) {
@@ -689,7 +692,8 @@ test "a run validates, batches and answers run.start" {
     const start = protocol.RunStart{
         .run_id = "run-1",
         .analyzer = "base",
-        .target = .{ .system = .{
+        .target = .{ .kind = "os.linux", .id = "linux@part:0", .label = "Kali" },
+        .view = .{
             .view_id = "view-1",
             .label = "Kali",
             .system = .{
@@ -698,7 +702,7 @@ test "a run validates, batches and answers run.start" {
                 .product = "Kali GNU/Linux",
                 .root = "part:0",
             },
-        } },
+        },
         .locale = "zh-CN",
     };
     const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &schemas);
@@ -757,7 +761,7 @@ test "sources, titles and severities reach the wire record" {
     const start = protocol.RunStart{
         .run_id = "run-2",
         .analyzer = "base",
-        .target = .files,
+        .target = .{ .kind = "file" },
     };
     const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &schemas);
     try testing.expectEqual(null, run.viewOrNull());
@@ -802,12 +806,12 @@ test "unknown record types and invalid values are refused before buffering" {
     const start = protocol.RunStart{
         .run_id = "run-3",
         .analyzer = "base",
-        .target = .files,
+        .target = .{ .kind = "file" },
     };
     const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &schemas);
 
     try testing.expectError(error.Fault, run.emit("test.missing", &.{.nil}));
-    try testing.expectEqualStrings("UNKNOWN_RECORD_TYPE", sdk.codeOf(error.Fault));
+    try testing.expectEqualStrings("UNDECLARED_RECORD_TYPE", sdk.codeOf(error.Fault));
     _ = sdk.take();
 
     try testing.expectError(error.Fault, run.emit("test.user", &.{wire.str("not an int")}));
@@ -836,7 +840,7 @@ test "warnings, progress and cancellation reach the host" {
     const start = protocol.RunStart{
         .run_id = "run-4",
         .analyzer = "base",
-        .target = .files,
+        .target = .{ .kind = "file" },
     };
     const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &.{});
 

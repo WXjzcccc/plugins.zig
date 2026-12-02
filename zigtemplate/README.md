@@ -1,4 +1,4 @@
-# Zig 插件模板（LPP v2 / SDK 0.3.0）
+# Zig 插件模板（LPP v3 / SDK 0.4.0）
 
 一个能加载、能出结果、能打包的最小 LovelyCarve 插件：读取 Linux 系统视图里的
 `etc/os-release`，每个上报字段产出一条带类型的记录。
@@ -9,11 +9,10 @@
 |---|---|
 | `src/root.zig` | 身份、记录结构、**分析逻辑**、测试用的假宿主 |
 | `src/icons/` | 插件与记录类型的 SVG 图标（`@embedFile` 编进库） |
-| `src/describe.zig` | 从库代码导出 `schema.json`（`zig build schema` 使用） |
-| `build.zig` / `build.zig.zon` | 产出动态库、测试、`schema` 与 `package` 步骤 |
-| `scripts/pack.zig` | 暂存包目录、写 SHA-256、打成 STORED ZIP（无外部工具） |
-| `scripts/drive.py` | 用 LPP v2 帧驱动真宿主 `lc-plugin-host`，端到端跑一遍 |
-| `plugin.toml` | 清单：身份、库名、内存上限、发布者与许可证、分析器 |
+| `src/describe.zig` | 从库代码导出 `plugin.json`（`zig build descriptor` 使用） |
+| `build.zig` / `build.zig.zon` | 产出动态库、测试、`descriptor` 与 `package` 步骤 |
+| `scripts/pack.zig` | 暂存包目录、打成 STORED ZIP（无外部工具） |
+| `scripts/drive.py` | 用 LPP v3 帧驱动真宿主 `lc-plugin-host`，端到端跑一遍 |
 
 ## 快速开始
 
@@ -22,7 +21,7 @@ cd templates/LovelyCarve-plugin-zigtemplate
 
 zig build test                     # 单元测试（含假宿主，不需要真宿主）
 zig build                          # ReleaseSafe 动态库 -> zig-out/lib/
-zig build schema                   # 从库导出 zig-out/schema.json
+zig build descriptor               # 从库导出 zig-out/plugin.json
 zig build package                  # -> zig-out/<id>-<version>-<platform>.lcpkg
 zig build -Doptimize=Debug         # 调试构建（默认是 ReleaseSafe）
 ```
@@ -33,15 +32,15 @@ zig build -Doptimize=Debug         # 调试构建（默认是 ReleaseSafe）
 # 先构建加载器（仓库根目录）
 cargo build --locked --manifest-path plugins/Cargo.toml -p lc-plugin-host
 
-# 1) 对照 schema：库自己报的结构必须和 zig build schema 一致
-plugins/target/debug/lc-plugin-host.exe --describe --library zig-out/lib/zigtemplate.dll
+# 1) 生成描述：库声明 -> zig-out/plugin.json
+zig build descriptor
 
 # 2) 端到端跑一次分析（脚本扮演 LovelyCarve 那一侧）
 python scripts/drive.py plugins/target/debug/lc-plugin-host.exe zig-out/lib/zigtemplate.dll
 ```
 
-`drive.py` 会打印 `plugin.hello`（协议版本、插件 id、SDK 版本、分析器、记录类型、
-结构哈希）、每条记录及其来源、进度与日志。默认分析器是 `zigtemplateosrelease`，
+`drive.py` 会打印 `plugin.hello`（协议版本、描述格式、插件 id、SDK 版本、分析器与
+记录类型）、每条记录及其来源、进度与日志。默认分析器是 `zigtemplateosrelease`，
 可以用第三个参数指定。
 
 ## 换成你自己的插件
@@ -50,8 +49,8 @@ python scripts/drive.py plugins/target/debug/lc-plugin-host.exe zig-out/lib/zigt
 
 | 位置 | 改什么 |
 |---|---|
-| `plugin.toml` | `id` / `name` / `version` / `library` / `[[analyzer]] id` |
-| `build.zig` | `addLibrary(.name = "…")`（= 清单的 `library`）、包名与 `--platform` |
+| `src/root.zig` 的 `lc.Plugin` | `id` / `name` / `version` / 图标 / 分析器目标与输入 |
+| `build.zig` | `addLibrary(.name = "…")`、包名与 `--platform` |
 | `build.zig.zon` | `.name`、`.fingerprint`、SDK 依赖路径 |
 | `src/root.zig` | `PLUGIN_ID` / `ANALYZER_ID` / `NS`、`RELEASE_SCHEMA`、`analyze()` |
 
@@ -123,30 +122,17 @@ try run.record(RELEASE_TYPE, &.{
 记录在 SDK 里按结构校验后成批发送（每批最多 1000 条或 2 MiB），`emit` 的错误会
 丢弃整个运行已发出的记录，所以宁可 `warn` 也不要为一条坏记录失败。
 
-## 清单（plugin.toml）
+## 描述（plugin.json）
 
-```toml
-id = "com.wxjzc.zigtemplate"     # 与 PLUGIN_ID 一致
-name = "模板"
-version = "0.3.0"
-description = "模板插件：从 Linux 的 os-release 提取系统标识，作为新插件的起点"  # 缺省无；locales 的 plugin.description 翻译
-publisher = "WXjzcccc"            # 发布者
-license = "MIT"                   # 许可证的 SPDX 表达式
-protocol = 2                      # 只支持 LPP v2
-library = "zigtemplate"           # 无扩展名时按平台补 zigtemplate.dll / libzigtemplate.so
-memory = "512MiB"                 # 插件进程内存上限，缺省 2GiB
+仓库不再保留手写清单。`src/root.zig` 里的 `lc.Plugin` 是唯一事实来源：`id`、`name`、
+`version`、`description`、`publisher`、`license`、`memory`、图标、分析器、探测器与记录结构
+都在代码中声明；`zig build descriptor` 从同一份声明生成 `plugin.json`。
 
-[[analyzer]]
-id = "zigtemplateosrelease"       # 与 ANALYZER_ID 一致
-name = "系统信息（模板）"
-scope = "system"                  # system / evidence / files
-platforms = ["linux"]             # 仅 system：适用的系统族
-trigger = "manual"                # 或 auto（检材上线 / 依赖事实发布时自动建任务）
-category = "baseinfo"
-inputs = ["etc/os-release", "usr/lib/os-release"]
-```
+分析器通过 builder 声明 `label`、`target`、`category`、`inputs` 和选项。目标使用
+`os.linux` / `os.windows` / `app.<kind>` / `evidence` / `file`；旧清单的 `scope = system /
+evidence / files` 已不存在。不写 `withEmits` 时，描述会声明插件注册的全部记录类型。
 
-`inputs` 是宿主在运行前解析成输入文件的视图路径模式（最多 64 个），匹配到的文件
+`withInputs` 是宿主在运行前解析成输入文件的视图路径模式（最多 64 个），匹配到的文件
 通过 `run.inputsOf()` 交给插件；模板为了演示 `view.open` 仍然自己打开文件。
 
 ## 测试
@@ -169,45 +155,43 @@ defer table.destroy(table.instance);
   交给你的 `handle`。
 - `stub.emittedRecords(alloc)` 展平所有批次，便于断言记录内容与来源。
 
-模板的测试覆盖：握手（协议版本、插件 id、SDK 版本、分析器、记录结构与
-`schema_hash`）、`run.start` 端到端出记录、没有 os-release 时的摘要、日志与进度、
-未知分析器被拒绝、以及 os-release 解析规则。
+模板的测试覆盖：握手（协议版本、描述格式、插件 id、SDK 版本、分析器与记录结构）、
+`run.start` 端到端出记录、没有 os-release 时的摘要、日志与进度、未知分析器被拒绝、
+以及 os-release 解析规则。
 
 ## 打包
 
 `zig build package` 产出两个东西：
 
 ```text
-zig-out/com.wxjzc.zigtemplate-0.3.0-windows-x64/          # 暂存的包目录
-├── plugin.toml
+zig-out/com.wxjzc.zigtemplate-1.0.0-windows-x64/          # 暂存的包目录
+├── plugin.json
 ├── zigtemplate.dll
-├── schema.json
 ├── README.md
-├── build.json            # 插件 id、版本、协议、平台、库名、构建时间
-└── SHA256SUMS.txt        # 每个文件的 SHA-256（sha256sum -c 格式）
-zig-out/com.wxjzc.zigtemplate-0.3.0-windows-x64.lcpkg     # 上面目录的 ZIP
+└── build.json            # 插件 id、版本、协议、平台、库名、构建时间
+zig-out/com.wxjzc.zigtemplate-1.0.0-windows-x64.lcpkg     # 上面目录的 ZIP
 ```
 
 - 平台标签来自构建目标：`windows-x64`、`linux-x64`、`linux-arm64`、
   `macos-x64`、`macos-arm64`。
-- `.lcpkg` 是包目录的 ZIP，`plugin.toml` 在压缩包根部；条目用 STORED（method 0）
-  存放，库字节原样保留，CRC-32 与 SHA-256 由 `scripts/pack.zig` 自己算，不调用
-  外部 zip 工具。
+- `.lcpkg` 是包目录的 ZIP，`plugin.json` 在压缩包根部；条目用 STORED（method 0）
+  存放，库字节原样保留，CRC-32 由 `scripts/pack.zig` 自己算，不调用外部 zip 工具。
+  各平台包只应因库与 `build.json` 而不同。
 - 可选 `locales/`：插件有翻译时，目录里的 `*.toml` 会被一起打包（模板没有）。
 
 ## 装进 LovelyCarve
 
 1. 把 `.lcpkg` 拷到目标机器；
-2. 在「设置 → 插件」里安装（命令行等价于 `plugins create <包路径>`）；
+2. 在「设置 → 插件」里检视后安装（CLI 为 `plugin install <包路径> <sha256>`）；
 3. 安装目录是用户数据目录下的 `plugins/<插件 id>`，程序旁边的内置插件不会被替换；
 4. 重启应用或重新安装后生效（已加载的库不会卸载）。
 
 也可以直接把包目录复制到插件扫描目录（用户数据目录的 `plugins`、程序目录旁的
 `plugins`，或 `LOVELYCARVE_PLUGIN_DIR` 指定的目录），发现即加载。
 
-安装与握手会校验：清单、`schema.json`、语言包、当前平台的库文件，以及库自己
-`plugin.hello` 报告的分析器 / 记录结构 / `schema_hash` 是否与包内文件一致。任何
-一项对不上都会被拒绝，并提示重新构建插件包。
+安装与握手会校验：`plugin.json`（格式 3 与哈希）、语言包、当前平台的库文件，以及库
+`plugin.hello` 报告的 `descriptor` 是否与包内描述一致。任何一项对不上都会被拒绝，并提示
+重新构建插件包。
 
 ## Zig 0.17 的坑
 
@@ -227,4 +211,4 @@ zig-out/com.wxjzc.zigtemplate-0.3.0-windows-x64.lcpkg     # 上面目录的 ZIP
 ## 相关文档
 
 - `plugins/zig-sdk/README.md`：SDK 每个模块与 API、Zig 0.17 迁移清单。
-- `docs/PLUGIN_PROTOCOL.md`：LPP v2 协议、清单字段、记录结构与打包安装规则。
+- `docs/PLUGIN_PROTOCOL.md`：LPP v3 协议、描述格式 3、记录结构与打包安装规则。

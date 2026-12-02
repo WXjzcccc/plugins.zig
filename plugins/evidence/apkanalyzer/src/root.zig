@@ -1,4 +1,4 @@
-//! LovelyCarve APK analyzer plugin (LPP v2, SDK 0.3.0).
+//! LovelyCarve APK analyzer plugin (LPP v3, SDK 0.4.0).
 //!
 //! Two analyzers over one parser core:
 //!
@@ -17,21 +17,54 @@ const lc = @import("lovelycarve");
 const analyzers = @import("plugin/run.zig");
 const records = @import("plugin/records.zig");
 
-/// Must match `id` in plugin.toml.
+/// Declared as `id` in plugin.json.
 pub const PLUGIN_ID = "com.wxjzc.apkanalyzer";
 
-/// Must match the analyzer ids in plugin.toml.
+/// Declared as analyzer ids in plugin.json.
 pub const EVIDENCE_ANALYZER = "apkevidence";
 pub const FILE_ANALYZER = "apkfile";
 
+const DESCRIPTOR_NAME = "APK 分析";
+const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_DESCRIPTION = "APK 静态分析：应用信息、组件、权限、签名、加固检测与应用图标";
+const DESCRIPTOR_PUBLISHER = "WXjzcccc";
+const DESCRIPTOR_LICENSE = "MIT";
+const OPTIONS_APKEVIDENCE = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "info", .label = "应用信息" }, .{ .id = "components", .label = "组件" }, .{ .id = "permissions", .label = "权限" }, .{ .id = "features", .label = "特性" }, .{ .id = "metadata", .label = "元数据" }, .{ .id = "signing", .label = "签名" }, .{ .id = "detections", .label = "加固与框架" }, .{ .id = "diagnostics", .label = "诊断" }, .{ .id = "icon", .label = "应用图标" } } },
+    .{ .id = "entries", .label = "列出归档条目（单个 APK 可能上万条）", .kind = .flag },
+    .{ .id = "locale", .label = "资源语言（如 zh-CN，留空使用默认资源）", .kind = .text },
+    .{ .id = "density", .label = "资源密度（dpi，如 480）", .kind = .text },
+    .{ .id = "max_size", .label = "最大 APK 大小（MiB，留空用 1024）", .kind = .text },
+};
+const OPTIONS_APKFILE = [_]lc.AnalyzerOption{
+    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "info", .label = "应用信息" }, .{ .id = "components", .label = "组件" }, .{ .id = "permissions", .label = "权限" }, .{ .id = "features", .label = "特性" }, .{ .id = "metadata", .label = "元数据" }, .{ .id = "signing", .label = "签名" }, .{ .id = "detections", .label = "加固与框架" }, .{ .id = "diagnostics", .label = "诊断" }, .{ .id = "icon", .label = "应用图标" } } },
+    .{ .id = "entries", .label = "列出归档条目（单个 APK 可能上万条）", .kind = .flag },
+    .{ .id = "locale", .label = "资源语言（如 zh-CN，留空使用默认资源）", .kind = .text },
+    .{ .id = "density", .label = "资源密度（dpi，如 480）", .kind = .text },
+    .{ .id = "max_size", .label = "最大 APK 大小（MiB，留空用 1024）", .kind = .text },
+};
+
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
+    .name = DESCRIPTOR_NAME,
+    .version = DESCRIPTOR_VERSION,
+    .description = DESCRIPTOR_DESCRIPTION,
+    .publisher = DESCRIPTOR_PUBLISHER,
+    .license = DESCRIPTOR_LICENSE,
     .icon = @embedFile("icons/app.svg"),
     .records = &records.all,
-    .analyzers = &.{
-        lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence),
-        lc.analyzer(FILE_ANALYZER, analyzers.files),
-    },
+    .analyzers = &.{ lc.analyzer(EVIDENCE_ANALYZER, analyzers.evidence)
+        .withLabel("APK 分析")
+        .withTarget("evidence")
+        .withCategory("fileanalyzer")
+        .withInputs(&.{"**/*.apk"})
+        .withOptions(&OPTIONS_APKEVIDENCE), lc.analyzer(FILE_ANALYZER, analyzers.files)
+        .withLabel("APK 分析")
+        .withTarget("file")
+        .withCategory("fileanalyzer")
+        .withExtensions(&.{"apk"})
+        .withMimeTypes(&.{"application/vnd.android.package-archive"})
+        .withOptions(&OPTIONS_APKFILE) },
 };
 
 comptime {
@@ -80,19 +113,21 @@ test "the handshake advertises both analyzers and every record type" {
     const alloc = arena_state.allocator();
 
     const hello = try lc.testing.describe(alloc, &table);
-    try testing.expectEqual(@as(u64, 2), hello.getUint("protocol").?);
-    try testing.expectEqualStrings(PLUGIN_ID, hello.getString("plugin").?);
+    try testing.expectEqual(@as(u64, 3), hello.getUint("protocol").?);
+    const descriptor = hello.get("descriptor").?;
+    try testing.expectEqual(@as(u64, 3), descriptor.getUint("format").?);
+    try testing.expectEqualStrings(PLUGIN_ID, descriptor.getString("id").?);
 
-    const advertised = hello.get("analyzers").?.array;
+    const advertised = descriptor.get("analyzers").?.array;
     try testing.expectEqual(@as(usize, 2), advertised.len);
-    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].string);
-    try testing.expectEqualStrings(FILE_ANALYZER, advertised[1].string);
+    try testing.expectEqualStrings(EVIDENCE_ANALYZER, advertised[0].getString("id").?);
+    try testing.expectEqualStrings(FILE_ANALYZER, advertised[1].getString("id").?);
 
     // profile.fact is registered for every plugin; ours follow it.
-    const schemas = hello.get("records").?.array;
+    const schemas = descriptor.get("records").?.array;
     try testing.expectEqual(records.all.len + 1, schemas.len);
     try testing.expectEqualStrings("profile.fact", schemas[0].getString("type").?);
-    try testing.expect(std.mem.startsWith(u8, hello.getString("schema_hash").?, "fnv1a64:"));
+    try testing.expect(descriptor.get("hash") == null);
 }
 
 test "an unknown analyzer is rejected, not guessed" {
