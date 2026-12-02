@@ -435,12 +435,17 @@ pub const Run = struct {
         );
         record_schema.validateValues(values) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.InvalidRecord => return sdk.failf(
-                self.ctx.arena,
-                "INVALID_RECORD",
-                "a {s} record does not match its schema",
-                .{record_type},
-            ),
+            error.InvalidRecord => {
+                const failing = for (record_schema.fields, values) |field, item| {
+                    schema.validateValue(field, item) catch break field.id;
+                } else "values";
+                return sdk.failf(
+                    self.ctx.arena,
+                    "INVALID_RECORD",
+                    "a {s} record does not match its schema at {s}",
+                    .{ record_type, failing },
+                );
+            },
         };
         const encoded = try self.encodeRecord(record_type, values, title, severity, sources);
         if (encoded.len > MAX_RECORD_BYTES) {

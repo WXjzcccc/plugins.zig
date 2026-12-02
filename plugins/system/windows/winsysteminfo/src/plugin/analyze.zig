@@ -203,11 +203,10 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
                 const from_system = std.mem.eql(u8, item.item, "计算机名称") or
                     std.mem.eql(u8, item.item, "系统时区") or
                     std.mem.eql(u8, item.item, "最后一次正常关机时间(本地时区)");
-                var value: lc.wire.Value = .{ .string = item.value };
-                if (item.timestamp) |seconds| {
-                    const timestamp = lc.record.Timestamp.fromUnix(seconds);
-                    value = .{ .string = timestamp.asStr() };
-                }
+                const value = if (item.timestamp) |seconds|
+                    try timestampValue(run_arena, seconds)
+                else
+                    lc.wire.str(item.value);
                 var emit = run.record(records.SYSTEM_TYPE, &.{
                     lc.wire.str(item.item),
                     value,
@@ -246,8 +245,8 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
                     lc.wire.str(adapter.dhcp_ip),
                     lc.wire.str(adapter.dhcp_gateway),
                     lc.wire.str(adapter.dhcp_server),
-                    timestampValue(adapter.lease_obtained),
-                    timestampValue(adapter.lease_expires),
+                    try timestampValue(run_arena, adapter.lease_obtained),
+                    try timestampValue(run_arena, adapter.lease_expires),
                 }).from(system_file_ref).emit();
             }
             run.log(.info, try message(run, "网卡信息完成，{d} 条记录", .{run.emitted() - section_before}));
@@ -282,9 +281,9 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
                     lc.wire.str(user.nt_hash),
                     lc.wire.str(user.full_name),
                     lc.wire.str(user.comment),
-                    timestampValue(user.last_login),
-                    timestampValue(user.last_pwd_change),
-                    timestampValue(user.last_failed_login),
+                    try timestampValue(run_arena, user.last_login),
+                    try timestampValue(run_arena, user.last_pwd_change),
+                    try timestampValue(run_arena, user.last_failed_login),
                     .{ .int = user.logon_count },
                     .{ .int = user.invalid_logon_count },
                     .{ .uint = user.user_attribute },
@@ -380,10 +379,10 @@ fn loadHive(
 }
 
 /// A Unix timestamp value, or nil when the event never happened.
-fn timestampValue(seconds: ?i64) lc.wire.Value {
+fn timestampValue(alloc: std.mem.Allocator, seconds: ?i64) lc.Error!lc.wire.Value {
     const value = seconds orelse return .nil;
     const timestamp = lc.record.Timestamp.fromUnix(value);
-    return .{ .string = timestamp.asStr() };
+    return lc.wire.str(try alloc.dupe(u8, timestamp.asStr()));
 }
 
 const testing = std.testing;

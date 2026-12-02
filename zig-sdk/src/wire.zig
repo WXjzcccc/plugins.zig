@@ -181,6 +181,10 @@ fn writeUint(alloc: std.mem.Allocator, out: *std.ArrayList(u8), number: u64) Err
 }
 
 fn writeInt(alloc: std.mem.Allocator, out: *std.ArrayList(u8), number: i64) Error!void {
+    // A non-negative integer, whichever Zig type carried it, encodes with the
+    // unsigned tags: MessagePack has one integer domain, and the int tags only
+    // cover the negative range.
+    if (number >= 0) return writeUint(alloc, out, @intCast(number));
     if (number >= -32) {
         try out.append(alloc, @bitCast(@as(i8, @intCast(number))));
     } else if (number >= -128) {
@@ -338,6 +342,14 @@ test "integers use the shortest encoding" {
     try testing.expectEqualSlices(u8, &.{ 0xcc, 0xff }, try encode(alloc, uint(255)));
     try testing.expectEqualSlices(u8, &.{ 0xcd, 0x01, 0x00 }, try encode(alloc, uint(256)));
     try testing.expectEqualSlices(u8, &.{0xff}, try encode(alloc, .{ .int = -1 }));
+    // A positive integer carried in an i64 must not be squeezed into an i8:
+    // record counts and logon counters routinely exceed 127.
+    try testing.expectEqualSlices(u8, &.{0x7f}, try encode(alloc, .{ .int = 127 }));
+    try testing.expectEqualSlices(u8, &.{ 0xcc, 0x80 }, try encode(alloc, .{ .int = 128 }));
+    try testing.expectEqualSlices(u8, &.{ 0xcd, 0x01, 0x3d }, try encode(alloc, .{ .int = 317 }));
+    try testing.expectEqualSlices(u8, &.{ 0xcd, 0x01, 0x00 }, try encode(alloc, .{ .int = 256 }));
+    try testing.expectEqualSlices(u8, &.{0xe0}, try encode(alloc, .{ .int = -32 }));
+    try testing.expectEqualSlices(u8, &.{ 0xd0, 0x80 }, try encode(alloc, .{ .int = -128 }));
 }
 
 test "malformed and unsupported input is rejected" {

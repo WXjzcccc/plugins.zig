@@ -20,7 +20,7 @@ pub const PLUGIN_ID = "com.wxjzc.winsysteminfo";
 pub const EVIDENCE_ANALYZER = "winsysteminfoevidence";
 
 const DESCRIPTOR_NAME = "Windows 系统信息";
-const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_VERSION = "2.0.1";
 const DESCRIPTOR_DESCRIPTION = "Windows 系统信息：系统版本、网卡、用户与默认浏览器";
 const DESCRIPTOR_PUBLISHER = "WXjzcccc";
 const DESCRIPTOR_LICENSE = "MIT";
