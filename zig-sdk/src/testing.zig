@@ -102,6 +102,13 @@ pub const EmitBatch = struct {
     records: []const wire.Value,
 };
 
+/// Bytes a run uploaded through `run.blob`, as the stub host stores them.
+pub const Blob = struct {
+    id: []const u8,
+    mime: []const u8,
+    bytes: []u8,
+};
+
 /// How [`Stub.snapshot`] renders a recorded run.
 pub const SnapshotOptions = struct {
     /// The plugin's record schemas: a record's values are named by field id,
@@ -306,6 +313,9 @@ pub const Stub = struct {
     warnings: std.ArrayList(Warning) = .empty,
     /// Every `run.emit` batch, in order.
     emits: std.ArrayList(EmitBatch) = .empty,
+    /// Every `run.blob` value, in upload order.
+    blobs: std.ArrayList(Blob) = .empty,
+    next_blob: u64 = 1,
 
     pub fn init(alloc: std.mem.Allocator, state: ?*anyopaque, handler: Handler) Stub {
         return .{
@@ -322,6 +332,7 @@ pub const Stub = struct {
         self.progress.deinit(self.alloc);
         self.warnings.deinit(self.alloc);
         self.emits.deinit(self.alloc);
+        self.blobs.deinit(self.alloc);
         self.arena.deinit();
     }
 
@@ -447,6 +458,9 @@ pub const Stub = struct {
             self.recordWarning(alloc, params) catch {};
             return abi.STATUS_OK;
         }
+        if (std.mem.eql(u8, method, protocol.method.run_blob)) {
+            return self.uploadBlob(output, alloc, params);
+        }
         if (std.mem.eql(u8, method, protocol.method.file_release)) {
             return abi.STATUS_OK;
         }
@@ -470,6 +484,62 @@ pub const Stub = struct {
             wire.entry("accepted", wire.uint(records.len)),
         }) catch return abi.STATUS_ERROR;
         return writeValue(output, ack);
+    }
+
+    /// Stores one `run.blob` chunk. The first chunk declares the MIME type and
+    /// the total size; later chunks append to the value named by `blob_id`.
+    fn uploadBlob(self: *Stub, output: *abi.Buffer, alloc: std.mem.Allocator, params: wire.Value) i32 {
+        const chunk = switch (params.get("data") orelse wire.Value.nil) {
+            .bytes => |data| data,
+            else => return writeFault(output, "INVALID_PARAMS", "run.blob data must be binary"),
+        };
+        const offset = params.getUint("offset") orelse 0;
+        const existing = params.getString("blob_id");
+        const blob = if (existing) |id|
+            self.findBlob(id) orelse
+                return writeFault(output, "INVALID_PARAMS", "run.blob names an unknown blob")
+        else blk: {
+            const size = params.getUint("size") orelse 0;
+            if (size > 16 * 1024 * 1024) return refuseBlob(output, alloc);
+            const bytes = alloc.alloc(u8, @intCast(size)) catch return abi.STATUS_ERROR;
+            const id = std.fmt.allocPrint(alloc, "blob-{d}", .{self.next_blob}) catch
+                return abi.STATUS_ERROR;
+            self.next_blob += 1;
+            self.blobs.append(self.alloc, .{
+                .id = id,
+                .mime = alloc.dupe(u8, params.getString("mime") orelse "") catch return abi.STATUS_ERROR,
+                .bytes = bytes,
+            }) catch return abi.STATUS_ERROR;
+            break :blk &self.blobs.items[self.blobs.items.len - 1];
+        };
+        if (offset + chunk.len > blob.bytes.len) return refuseBlob(output, alloc);
+        @memcpy(blob.bytes[@intCast(offset)..][0..chunk.len], chunk);
+        const reply = wire.mapOf(alloc, &.{
+            wire.entry("blob_id", wire.str(blob.id)),
+        }) catch return abi.STATUS_ERROR;
+        return writeValue(output, reply);
+    }
+
+    fn refuseBlob(output: *abi.Buffer, alloc: std.mem.Allocator) i32 {
+        const reply = wire.mapOf(alloc, &.{
+            wire.entry("refused", .{ .boolean = true }),
+        }) catch return abi.STATUS_ERROR;
+        return writeValue(output, reply);
+    }
+
+    fn findBlob(self: *Stub, id: []const u8) ?*Blob {
+        for (self.blobs.items) |*blob| {
+            if (std.mem.eql(u8, blob.id, id)) return blob;
+        }
+        return null;
+    }
+
+    /// The bytes one uploaded blob holds; null for an unknown id.
+    pub fn blobBytes(self: *const Stub, id: []const u8) ?[]const u8 {
+        for (self.blobs.items) |blob| {
+            if (std.mem.eql(u8, blob.id, id)) return blob.bytes;
+        }
+        return null;
     }
 
     fn recordProgress(self: *Stub, alloc: std.mem.Allocator, params: wire.Value) !void {

@@ -69,6 +69,10 @@ pub const FieldKind = enum {
     list,
     /// Structured data without a fixed shape.
     json,
+    /// A file (or a byte range of one) in the evidence: `{ root, path, ... }`.
+    file,
+    /// Bytes this run uploaded through `run.blob`: `{ id, mime }`.
+    blob,
 
     /// The protocol name of this kind (size, enum, ...).
     pub fn as_str(self: FieldKind) []const u8 {
@@ -86,6 +90,8 @@ pub const FieldKind = enum {
             .enumeration => "enum",
             .list => "list",
             .json => "json",
+            .file => "file",
+            .blob => "blob",
         };
     }
 
@@ -93,7 +99,7 @@ pub const FieldKind = enum {
     pub fn searchable(self: FieldKind) bool {
         return switch (self) {
             .text, .path, .hash, .ip, .enumeration, .list => true,
-            .int, .float, .boolean, .timestamp, .size, .duration, .json => false,
+            .int, .float, .boolean, .timestamp, .size, .duration, .json, .file, .blob => false,
         };
     }
 };
@@ -219,6 +225,41 @@ pub const MessageLayout = struct {
     }
 };
 
+/// A media view: the table shows thumbnails of `field`, and the detail view
+/// shows or plays the bytes. `field` must be a `file` or `blob` field;
+/// `caption` names the visible text field shown under the thumbnail.
+pub const MediaLayout = struct {
+    field: []const u8,
+    caption: ?[]const u8 = null,
+
+    pub fn new(field: []const u8) MediaLayout {
+        return .{ .field = field };
+    }
+
+    pub fn withCaption(self: MediaLayout, caption: []const u8) MediaLayout {
+        var layout = self;
+        layout.caption = caption;
+        return layout;
+    }
+
+    fn valid(self: MediaLayout, fields: []const Field) bool {
+        const index = for (fields, 0..) |field, position| {
+            if (std.mem.eql(u8, field.id, self.field)) break position;
+        } else return false;
+        if (fields[index].hidden) return false;
+        if (fields[index].kind != .file and fields[index].kind != .blob) return false;
+        if (self.caption) |caption| {
+            const caption_index = for (fields, 0..) |field, position| {
+                if (std.mem.eql(u8, field.id, caption)) break position;
+            } else return false;
+            if (fields[caption_index].kind != .text) return false;
+            if (fields[caption_index].hidden) return false;
+            if (caption_index == index) return false;
+        }
+        return true;
+    }
+};
+
 /// A vertical property list instead of the default record table. Each record
 /// contributes one named value; optional secondary text (for example an
 /// original key) sits below its label. Every visible field must have exactly
@@ -264,6 +305,8 @@ pub const RecordSchema = struct {
     properties: ?PropertyLayout = null,
     /// A conversation of message bubbles instead of the default record table.
     messages: ?MessageLayout = null,
+    /// A thumbnail/player field instead of the plain cell.
+    media: ?MediaLayout = null,
     /// A field whose values split the result item into sub-items of the result
     /// tree (a mail folder, a calendar, an account).
     group: ?[]const u8 = null,
@@ -307,6 +350,13 @@ pub const RecordSchema = struct {
     pub fn withMessages(self: RecordSchema, layout: MessageLayout) RecordSchema {
         var schema = self;
         schema.messages = layout;
+        return schema;
+    }
+
+    /// Shows `layout.field` as a thumbnail and in the detail view.
+    pub fn withMedia(self: RecordSchema, layout: MediaLayout) RecordSchema {
+        var schema = self;
+        schema.media = layout;
         return schema;
     }
 
@@ -370,6 +420,9 @@ pub const RecordSchema = struct {
         if (self.messages) |layout| {
             if (!layout.valid(self.fields)) return error.InvalidSchema;
         }
+        if (self.media) |layout| {
+            if (!layout.valid(self.fields)) return error.InvalidSchema;
+        }
         if (self.group) |id| {
             if (!self.validGroup(id)) return error.InvalidSchema;
         }
@@ -388,7 +441,7 @@ pub const RecordSchema = struct {
         const index = self.fieldIndex(id) orelse return false;
         return switch (self.fields[index].kind) {
             .text, .enumeration, .boolean, .int, .path, .ip, .hash => true,
-            .float, .timestamp, .size, .duration, .list, .json => false,
+            .float, .timestamp, .size, .duration, .list, .json, .file, .blob => false,
         };
     }
 
@@ -519,6 +572,12 @@ pub const RecordSchema = struct {
             if (layout.sender) |sender| try layout_entries.append(alloc, wire.entry("sender", .{ .string = sender }));
             if (layout.outgoing) |outgoing| try layout_entries.append(alloc, wire.entry("outgoing", .{ .string = outgoing }));
             try entries.append(alloc, wire.entry("messages", try mapOf(alloc, layout_entries.items)));
+        }
+        if (self.media) |layout| {
+            var layout_entries: std.ArrayList(wire.Entry) = .empty;
+            try layout_entries.append(alloc, wire.entry("field", .{ .string = layout.field }));
+            if (layout.caption) |caption| try layout_entries.append(alloc, wire.entry("caption", .{ .string = caption }));
+            try entries.append(alloc, wire.entry("media", try mapOf(alloc, layout_entries.items)));
         }
         if (self.group) |group| try entries.append(alloc, wire.entry("group", .{ .string = group }));
         if (self.deleted) |deleted| try entries.append(alloc, wire.entry("deleted", .{ .string = deleted }));
@@ -703,7 +762,55 @@ pub fn validateValue(field: Field, value: wire.Value) error{ InvalidRecord, OutO
             var entries: usize = 0;
             try validateJson(value, 0, &entries);
         },
+        .blob => try validateBlob(value),
+        .file => try validateFile(value),
     }
+}
+
+fn validateBlob(value: wire.Value) error{InvalidRecord}!void {
+    const entries = switch (value) {
+        .map => |items| items,
+        else => return error.InvalidRecord,
+    };
+    var id: ?[]const u8 = null;
+    var mime: ?[]const u8 = null;
+    for (entries) |item| {
+        if (std.mem.eql(u8, item.key, "id")) {
+            id = switch (item.value) {
+                .string => |text_value| text_value,
+                else => return error.InvalidRecord,
+            };
+        } else if (std.mem.eql(u8, item.key, "mime")) {
+            mime = switch (item.value) {
+                .string => |text_value| text_value,
+                else => return error.InvalidRecord,
+            };
+        }
+    }
+    if (id == null or id.?.len == 0 or mime == null or mime.?.len == 0) return error.InvalidRecord;
+}
+
+fn validateFile(value: wire.Value) error{InvalidRecord}!void {
+    const entries = switch (value) {
+        .map => |items| items,
+        else => return error.InvalidRecord,
+    };
+    var root: ?[]const u8 = null;
+    var path: ?[]const u8 = null;
+    for (entries) |item| {
+        if (std.mem.eql(u8, item.key, "root")) {
+            root = switch (item.value) {
+                .string => |text_value| text_value,
+                else => return error.InvalidRecord,
+            };
+        } else if (std.mem.eql(u8, item.key, "path")) {
+            path = switch (item.value) {
+                .string => |text_value| text_value,
+                else => return error.InvalidRecord,
+            };
+        }
+    }
+    if (root == null or root.?.len == 0 or path == null or path.?.len == 0) return error.InvalidRecord;
 }
 
 fn validateJson(value: wire.Value, depth: usize, entries: *usize) error{ InvalidRecord, OutOfMemory }!void {

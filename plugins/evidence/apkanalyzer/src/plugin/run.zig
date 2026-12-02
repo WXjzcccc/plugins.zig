@@ -68,11 +68,19 @@ const testing = std.testing;
 
 const test_plugin = lc.Plugin{
     .id = "org.example.apk",
+    .name = "APK 测试",
+    .version = "1.0.0",
     .icon = @embedFile("../icons/app.svg"),
     .records = &records.all,
     .analyzers = &.{
-        lc.analyzer("apkevidence", evidence),
-        lc.analyzer("apkfile", files),
+        lc.analyzer("apkevidence", evidence)
+            .withLabel("APK 分析")
+            .withTarget("evidence")
+            .withEmits(&.{records.INFO_TYPE}),
+        lc.analyzer("apkfile", files)
+            .withLabel("APK 分析")
+            .withTarget("file")
+            .withEmits(&.{records.INFO_TYPE}),
     },
 };
 
@@ -138,20 +146,30 @@ fn startParams(alloc: std.mem.Allocator, analyzer: []const u8, name: ?[]const u8
             lc.wire.entry("root_path", lc.wire.str(file_name)),
         }));
     }
-    const target = if (std.mem.eql(u8, analyzer, "apkfile"))
-        try lc.wire.mapOf(alloc, &.{lc.wire.entry("kind", lc.wire.str("files"))})
-    else
+    const evidence_run = !std.mem.eql(u8, analyzer, "apkfile");
+    const target = if (evidence_run)
         try lc.wire.mapOf(alloc, &.{
             lc.wire.entry("kind", lc.wire.str("evidence")),
-            lc.wire.entry("view", try lc.wire.mapOf(alloc, &.{
-                lc.wire.entry("view_id", lc.wire.str("view-1")),
-                lc.wire.entry("label", lc.wire.str("evidence")),
-            })),
+            lc.wire.entry("id", lc.wire.str("")),
+            lc.wire.entry("label", lc.wire.str("evidence")),
+        })
+    else
+        try lc.wire.mapOf(alloc, &.{
+            lc.wire.entry("kind", lc.wire.str("file")),
+            lc.wire.entry("id", lc.wire.str("file-1")),
         });
+    const view = if (evidence_run)
+        try lc.wire.mapOf(alloc, &.{
+            lc.wire.entry("view_id", lc.wire.str("view-1")),
+            lc.wire.entry("label", lc.wire.str("evidence")),
+        })
+    else
+        .nil;
     return lc.wire.mapOf(alloc, &.{
         lc.wire.entry("run_id", lc.wire.str("run-1")),
         lc.wire.entry("analyzer", lc.wire.str(analyzer)),
         lc.wire.entry("target", target),
+        lc.wire.entry("view", view),
         lc.wire.entry("inputs", .{ .array = inputs.items }),
         lc.wire.entry("locale", lc.wire.str("zh-CN")),
     });

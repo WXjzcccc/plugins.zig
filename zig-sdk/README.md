@@ -12,9 +12,9 @@
 按运行的只读视图读取检材。宿主只加载描述格式 3（SDK 0.4）插件包。
 
 当前实现覆盖协议的核心路径：描述格式 3 与哈希、`plugin.hello`、TargetInfo/ViewInfo、
-记录流、视图与文件句柄。宿主服务、`records.read`、`run.blob`、结构化字段类型
-（`ref` / `file` / `blob` / `geo` / `url`）、特征与媒体展示、声明式插件包及插件市场索引
-尚未实现；需要这些能力的插件应先扩展 SDK。
+记录流、视图与文件句柄、`run.blob` 与 `blob` 字段、媒体展示（`MediaLayout`）。宿主服务、
+`records.read`、`ref` / `geo` / `url` 字段、特征、声明式插件包及插件市场索引尚未实现；
+需要这些能力的插件应先扩展 SDK。
 
 ---
 
@@ -158,8 +158,8 @@ comptime {
 | `lc.errorcodes` | LPP 错误码与承载错误消息的 fault 槽（`Error` / `Fault`） |
 | `lc.text` | `splitLines` / `decodeLossy`（与 Rust 的 `str::splitlines`、`String::from_utf8_lossy` 对齐） |
 | `lc.protocol` | LPP v3 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` …） |
-| `lc.schema` | 记录结构：`RecordSchema` / `Field` / `FieldKind` / `PropertyLayout` / `schemaHash` |
-| `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`DynamicRecord`、`profile.fact` |
+| `lc.schema` | 记录结构：`RecordSchema` / `Field` / `FieldKind` / `PropertyLayout` / `MessageLayout` / `MediaLayout` / `schemaHash` |
+| `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`Blob`、`DynamicRecord`、`profile.fact` |
 | `lc.glob` | 输入路径模式与 `view.find` 的 glob 校验 |
 | `lc.host` | `Context`（取消、日志、`callHost`）、`HostConnection`、`LogLevel` |
 | `lc.source` | 旧版只读镜像源 `Source`；协议 3 已移除 `source.*`，仅保留待清理代码 |
@@ -200,7 +200,8 @@ pub const plugin = lc.Plugin{
 分析结果是带类型的记录：每种记录类型一份 `RecordSchema`，宿主按字段类型建表、排序、检索，
 并把结构随结果一起保存。字段类型（`FieldKind`）有 `text`、`int`、`float`、`bool`、
 `timestamp`、`size`、`duration`、`path`、`hash`、`ip`、`enum`（Zig 里叫 `.enumeration`）、
-`list`、`json`。
+`list`、`json`、`file`、`blob`。`file` 的值是 `{ root, path, offset?, length?, mime?, node? }`，
+`blob` 的值是 `{ id, mime }`（[`lc.Blob`](src/record.zig)），两种都可作为 `withMedia` 的字段。
 
 ```zig
 pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
@@ -224,6 +225,9 @@ pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
 - `withMessages(MessageLayout.new("content").withTime("time").withSender("number").withOutgoing("sent"))`
   把记录显示为对话气泡：正文是 `text`，时间是 `timestamp`，发送者是 `text` / `enum`，方向是 `bool`
   （方向可以是隐藏字段，其余角色必须可见且每个字段只用一次）。
+- `withMedia(MediaLayout.new("image").withCaption("name"))` 把 `file` 或 `blob` 字段显示为
+  缩略图，并在详情中查看或播放；`caption` 是可见的 `text` 字段。图字节用
+  `run.blob(mime, bytes)` 上传，字段值是 `{ id, mime }`（`lc.Blob`）。
 - `withGroup("user")` 用一个字段把结果项拆成结果树的子项（只收 `text` / `enum` / `bool` / `int` /
   `path` / `ip` / `hash`）；`withDeleted("removed")` 指定一个 `bool` 字段标记从检材恢复的已删除记录。
 - `withIcon(svg)` 是结果项的图标，**每个注册的记录类型都必须带**（宿主拒载缺失图标的插件）。
@@ -286,6 +290,7 @@ fn analyze(run: *const lc.Run) lc.Error!void {
 | `uiLocale()` | 界面语言（`zh-CN` / `en`） |
 | `record()` / `emit()` / `dynamic()` / `recordValues()` | 输出记录 |
 | `provide(key, value)` | 发布画像事实（时区、主机名、用户等） |
+| `blob(mime, bytes)` | 上传 `blob` 字段的字节，返回 `?lc.Blob`（被拒收时为 `null`） |
 | `warn(code, message)` / `warnFile(file, code, message)` | 记一条运行告警，不使运行失败 |
 | `progress(current, total, message)` | 任务进度 |
 | `setSummary(text)` | 运行摘要（记录数与告警数由宿主统计） |

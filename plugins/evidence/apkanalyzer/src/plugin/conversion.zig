@@ -468,13 +468,16 @@ fn severityName(severity: model.DiagnosticSeverity) []const u8 {
     };
 }
 
-/// apk.icon: one row for the extracted launcher icon.
+/// apk.icon: one row for the extracted launcher icon. The bytes are uploaded
+/// through `run.blob` so the result can show the icon itself.
 pub fn iconValues(
+    run: *const lc.Run,
     alloc: std.mem.Allocator,
     package_name: []const u8,
     analysis: *const model.Analysis,
 ) lc.Error![]const lc.wire.Value {
     const info = &analysis.info;
+    const bytes = if (info.icon_bytes.len != 0) info.icon_bytes else info.icon_svg;
     const values = try alloc.alloc(lc.wire.Value, records.ICON.fields.len);
     values[0] = text(package_name);
     values[1] = text(info.icon_entry);
@@ -485,10 +488,32 @@ pub fn iconValues(
     else
         "adaptive";
     values[2] = text(kind);
-    values[3] = lc.wire.uint(info.icon_bytes.len);
-    values[4] = if (info.icon_bytes.len != 0) try sha256(alloc, info.icon_bytes) else .nil;
+    values[3] = lc.wire.uint(bytes.len);
+    values[4] = if (bytes.len != 0) try sha256(alloc, bytes) else .nil;
     values[5] = lc.wire.uint(info.icon_background_bytes.len);
+    if (bytes.len == 0) {
+        values[6] = .nil;
+        values[7] = .nil;
+        return values;
+    }
+    const mime = imageMime(bytes);
+    values[6] = text(mime);
+    values[7] = if (try run.blob(mime, bytes)) |blob| try blob.toValue(alloc) else .nil;
     return values;
+}
+
+/// The MIME type of an extracted icon, from its magic bytes. An unknown
+/// format stays `application/octet-stream`, which the media view shows as a
+/// type instead of a broken image.
+pub fn imageMime(bytes: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, bytes, "\x89PNG\r\n\x1a\n")) return "image/png";
+    if (bytes.len >= 3 and bytes[0] == 0xff and bytes[1] == 0xd8 and bytes[2] == 0xff) return "image/jpeg";
+    if (bytes.len >= 12 and std.mem.eql(u8, bytes[0..4], "RIFF") and std.mem.eql(u8, bytes[8..12], "WEBP")) return "image/webp";
+    if (std.mem.startsWith(u8, bytes, "GIF87a") or std.mem.startsWith(u8, bytes, "GIF89a")) return "image/gif";
+    if (std.mem.startsWith(u8, bytes, "BM")) return "image/bmp";
+    const head = bytes[0..@min(bytes.len, 512)];
+    if (std.mem.indexOf(u8, head, "<svg") != null) return "image/svg+xml";
+    return "application/octet-stream";
 }
 
 fn sha256(alloc: std.mem.Allocator, bytes: []const u8) lc.Error!lc.wire.Value {
@@ -498,6 +523,61 @@ fn sha256(alloc: std.mem.Allocator, bytes: []const u8) lc.Error!lc.wire.Value {
 }
 
 const testing = std.testing;
+
+fn noHost(
+    _: ?*anyopaque,
+    _: std.mem.Allocator,
+    method: []const u8,
+    _: lc.wire.Value,
+) lc.testing.Reply {
+    return .{ .fault = .{ .code = "METHOD_NOT_FOUND", .message = method } };
+}
+
+test "an extracted icon is uploaded and referenced by the media field" {
+    var stub = lc.testing.Stub.init(testing.allocator, null, noHost);
+    defer stub.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    var cancelled = std.atomic.Value(bool).init(false);
+    const ctx = lc.host.Context{
+        .host = lc.host.HostConnection.init(stub.api()),
+        .cancelled = &cancelled,
+        .arena = alloc,
+        .alloc = alloc,
+    };
+
+    var analysis = model.Analysis.init(testing.allocator);
+    defer analysis.deinit();
+    analysis.info.icon_entry = "res/mipmap-hdpi/ic_launcher.png";
+    analysis.info.icon_bytes = try analysis.allocator().dupe(u8, "\x89PNG\r\n\x1a\nicon-bytes");
+
+    const run = try lc.Run.init(ctx, .{
+        .run_id = "run-icon",
+        .analyzer = "apkfile",
+        .target = .{ .kind = "file" },
+    }, &records.all);
+
+    const values = try iconValues(&run, alloc, "dev.example.app", &analysis);
+    try testing.expectEqualStrings("image/png", values[6].string);
+    const image = values[7];
+    try testing.expectEqualStrings("image/png", image.getString("mime").?);
+    const blob_id = image.getString("id").?;
+    try testing.expectEqual(@as(usize, 1), stub.blobs.items.len);
+    try testing.expectEqualSlices(u8, analysis.info.icon_bytes, stub.blobBytes(blob_id) orelse "");
+}
+
+test "icon bytes map to their image MIME type" {
+    try testing.expectEqualStrings("image/png", imageMime("\x89PNG\r\n\x1a\nrest"));
+    try testing.expectEqualStrings("image/jpeg", imageMime("\xff\xd8\xff\xe0rest"));
+    try testing.expectEqualStrings("image/webp", imageMime("RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try testing.expectEqualStrings("image/gif", imageMime("GIF89a..."));
+    try testing.expectEqualStrings("image/bmp", imageMime("BM...."));
+    try testing.expectEqualStrings("image/svg+xml", imageMime("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+    try testing.expectEqualStrings("application/octet-stream", imageMime("not an image"));
+}
 
 test "x509 times become RFC 3339 timestamps" {
     try testing.expectEqualStrings(

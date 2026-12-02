@@ -292,7 +292,7 @@ fn emitAll(
 
     if (items.icon) {
         if (info.icon_bytes.len != 0 or info.icon_svg.len != 0) {
-            const values = try conversion.iconValues(alloc, package_name, analysis);
+            const values = try conversion.iconValues(run, alloc, package_name, analysis);
             try run.record(records.ICON_TYPE, values).from(&file).emit();
         }
     }

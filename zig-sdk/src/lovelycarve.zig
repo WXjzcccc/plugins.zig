@@ -72,6 +72,7 @@ pub const Field = schema.Field;
 pub const FieldKind = schema.FieldKind;
 pub const PropertyLayout = schema.PropertyLayout;
 pub const MessageLayout = schema.MessageLayout;
+pub const MediaLayout = schema.MediaLayout;
 pub const RecordSchema = schema.RecordSchema;
 
 /// Records and their values: timestamps, severities, sources, dynamic records.
@@ -80,6 +81,7 @@ pub const DynamicRecord = record.DynamicRecord;
 pub const Severity = record.Severity;
 pub const SourceRef = record.SourceRef;
 pub const Timestamp = record.Timestamp;
+pub const Blob = record.Blob;
 
 /// Path-pattern validation for declared inputs and `view.find`.
 pub const glob = @import("glob.zig");

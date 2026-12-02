@@ -25,7 +25,7 @@ pub const EVIDENCE_ANALYZER = "apkevidence";
 pub const FILE_ANALYZER = "apkfile";
 
 const DESCRIPTOR_NAME = "APK 分析";
-const DESCRIPTOR_VERSION = "2.0.0";
+const DESCRIPTOR_VERSION = "2.1.0";
 const DESCRIPTOR_DESCRIPTION = "APK 静态分析：应用信息、组件、权限、签名、加固检测与应用图标";
 const DESCRIPTOR_PUBLISHER = "WXjzcccc";
 const DESCRIPTOR_LICENSE = "MIT";

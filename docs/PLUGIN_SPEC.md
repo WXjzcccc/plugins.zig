@@ -4,7 +4,7 @@
 本规范约束**本仓库**写插件的方式：目录与分类、记录的来源、版本、构建与质量要求。
 新建或修改插件前先读完本文；协议文档管"宿主允许什么"，本文管"仓库要求什么"。
 
-当前 Zig SDK 实现协议的核心路径：格式 3 描述与哈希、`plugin.hello`、TargetInfo/ViewInfo、记录流、视图与文件句柄。协议中的宿主服务（SQLite / 文本 / plist / 注册表）、`records.read`、`run.blob`、结构化字段类型（`ref` / `file` / `blob` / `geo` / `url`）、特征与媒体展示、声明式插件包与插件市场索引尚未接入；现有插件不使用这些能力，新增插件若需要，必须先扩展 SDK 并补充端到端测试。
+当前 Zig SDK 实现协议的核心路径：格式 3 描述与哈希、`plugin.hello`、TargetInfo/ViewInfo、记录流、视图与文件句柄、`run.blob` 与 `blob` 字段、`MediaLayout` 媒体展示（apkanalyzer 的应用图标用它展示）。协议中的宿主服务（SQLite / 文本 / plist / 注册表）、`records.read`、`ref` / `geo` / `url` 字段、特征、声明式插件包与插件市场索引尚未接入；新增插件若需要，先扩展 SDK 并补充端到端测试。
 
 ## 一、目录与分类
 

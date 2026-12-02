@@ -35,7 +35,7 @@ Scheme v2/v3/v3.1 签名，以及权限目录、加固与框架识别、应用�
 | `apk.detection` | 加固（`protection`）与框架（`framework`）识别结果及其证据条目 |
 | `apk.entry` | 归档条目（仅勾选「列出归档条目」时） |
 | `apk.diagnostic` | 解析过程中可恢复的问题（阶段、级别、代码、消息、条目、偏移） |
-| `apk.icon` | 启动图标：条目、类型（位图/自适应/SVG）、大小、SHA-256 |
+| `apk.icon` | 启动图标：条目、类型（位图/自适应/SVG）、大小、SHA-256、MIME 类型，以及经 `run.blob` 上传的图标字节（媒体展示缩略图，详情中查看；自适应图标取前景层） |
 
 `apk.info` 的标题用包名；危险权限记录带 `high` 严重级别，方便在结果里先看高危项。
 签名结构与证书只做解析，**不做密码学验签**，`cryptographic_verification` 恒为 `false`，

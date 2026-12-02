@@ -194,7 +194,8 @@ pub const DIAGNOSTIC = lc.RecordSchema.new(DIAGNOSTIC_TYPE, "诊断", &.{
     lc.Field.new("offset", "偏移", .int),
 }).withIcon(@embedFile("../icons/log.svg"));
 
-/// One row per extracted application icon.
+/// One row per extracted application icon. `image` holds the bytes this run
+/// uploaded, so the table shows a thumbnail and the detail view opens it.
 pub const ICON = lc.RecordSchema.new(ICON_TYPE, "应用图标", &.{
     lc.Field.new("package_name", "包名", .text).asKey(),
     lc.Field.new("entry", "图标条目", .path),
@@ -206,7 +207,10 @@ pub const ICON = lc.RecordSchema.new(ICON_TYPE, "应用图标", &.{
     lc.Field.new("size", "大小", .size),
     lc.Field.new("sha256", "SHA-256", .hash),
     lc.Field.new("background_size", "背景层大小", .size),
-}).withIcon(@embedFile("../icons/app.svg"));
+    lc.Field.new("mime", "MIME 类型", .text),
+    lc.Field.new("image", "图标", .blob),
+}).withMedia(lc.MediaLayout.new("image").withCaption("package_name"))
+    .withIcon(@embedFile("../icons/app.svg"));
 
 /// Every record type the analyzers emit, in registration order.
 pub const all = [_]lc.RecordSchema{

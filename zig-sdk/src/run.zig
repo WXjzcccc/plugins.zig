@@ -324,6 +324,37 @@ pub const Run = struct {
         return self.emit(record_mod.PROFILE_FACT, &.{ wire.str(key), fact, system_id });
     }
 
+    /// Uploads bytes for a `blob` field and returns the reference a record
+    /// carries, or null when the host refused it (over the per-value or
+    /// per-run limit). The bytes stay with the run's results.
+    pub fn blob(self: *const Run, mime: []const u8, data: []const u8) sdk.Error!?record_mod.Blob {
+        const alloc = self.ctx.arena;
+        var blob_id: ?[]const u8 = null;
+        var offset: usize = 0;
+        while (true) {
+            const end: usize = @min(offset + protocol.MAX_BLOB_CHUNK, data.len);
+            const reply = try self.ctx.callHost(protocol.method.run_blob, try value.map(alloc, &.{
+                value.entry("run_id", value.str(self.run_id)),
+                value.entry("blob_id", value.optionalString(blob_id)),
+                value.entry("mime", value.str(mime)),
+                value.entry("size", value.uint(data.len)),
+                value.entry("offset", value.uint(offset)),
+                value.entry("data", value.bytes(data[offset..end])),
+            }));
+            const ack = try protocol.BlobAck.fromValueWith(alloc, reply);
+            if (ack.refused) return null;
+            if (ack.blob_id) |blob_name| blob_id = blob_name;
+            offset = end;
+            if (offset >= data.len) break;
+            if (blob_id == null) {
+                return sdk.fail("PROTOCOL_ERROR", "run.blob accepted a chunk without a blob id");
+            }
+        }
+        const accepted_id = blob_id orelse
+            return sdk.fail("PROTOCOL_ERROR", "run.blob accepted no data");
+        return .{ .id = accepted_id, .mime = mime };
+    }
+
     /// Records something the run could not do. Warnings are kept with the
     /// run's results; they do not fail it.
     pub fn warn(self: *const Run, code: []const u8, message: []const u8) sdk.Error!void {
@@ -862,4 +893,44 @@ test "warnings, progress and cancellation reach the host" {
     try testing.expectError(error.Fault, run.progress(4, 10, null));
     try testing.expectEqualStrings("CANCELLED", sdk.codeOf(error.Fault));
     _ = sdk.take();
+}
+
+test "blob uploads its bytes and a media record validates" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    var stub = testing_stub.Stub.init(testing.allocator, null, noEvidence);
+    defer stub.deinit();
+    var cancelled = std.atomic.Value(bool).init(false);
+
+    const fields = [_]schema.Field{
+        schema.Field.new("name", "名称", .text).asKey(),
+        schema.Field.new("image", "图标", .blob),
+    };
+    const schemas = [_]schema.RecordSchema{
+        schema.RecordSchema.new("test.media", "媒体", &fields)
+            .withMedia(schema.MediaLayout.new("image").withCaption("name")),
+    };
+    const start = protocol.RunStart{
+        .run_id = "run-5",
+        .analyzer = "icon",
+        .target = .{ .kind = "file" },
+    };
+    const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &schemas);
+
+    const bytes = "PNGDATA";
+    const blob = (try run.blob("image/png", bytes)) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(usize, 1), stub.blobs.items.len);
+    try testing.expectEqualStrings("image/png", stub.blobs.items[0].mime);
+    try testing.expectEqualSlices(u8, bytes, stub.blobBytes(blob.id) orelse "");
+
+    const image_value = try blob.toValue(alloc);
+    try run.emit("test.media", &.{ wire.str("demo"), image_value });
+    try run.flush();
+    try testing.expectEqual(@as(u64, 1), run.emitted());
+    try testing.expectEqual(@as(usize, 1), stub.emits.items.len);
+    const image = stub.emits.items[0].records[0].get("values").?.array[1];
+    try testing.expectEqualStrings(blob.id, image.getString("id").?);
+    try testing.expectEqualStrings("image/png", image.getString("mime").?);
 }

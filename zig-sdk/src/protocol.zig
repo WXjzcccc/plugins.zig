@@ -36,7 +36,9 @@ pub const MAX_LIST_PAGE: u64 = 512;
 pub const MAX_BATCH_RECORDS: usize = 4096;
 /// Most paths one view.find returns before RESOURCE_LIMIT.
 pub const MAX_FIND_RESULTS: usize = 4096;
-/// Most ranges of one source.readv.
+/// Most bytes of one `run.blob` chunk.
+pub const MAX_BLOB_CHUNK: usize = 4 * 1024 * 1024;
+/// Most bytes of one source.readv.
 pub const MAX_SOURCE_READV_RANGES: usize = 128;
 /// Most bytes of one source.readv.
 pub const MAX_SOURCE_READV_BYTES: u64 = 8 * 1024 * 1024 - 4096;
@@ -500,6 +502,31 @@ pub const EmitAck = struct {
 
     pub fn toValue(self: EmitAck, alloc: std.mem.Allocator) wire.Error!wire.Value {
         return wire.mapOf(alloc, &.{wire.entry("accepted", wire.uint(self.accepted))});
+    }
+};
+
+/// The reply to one `run.blob` chunk: the blob id once known, or a refusal.
+pub const BlobAck = struct {
+    blob_id: ?[]const u8 = null,
+    refused: bool = false,
+
+    pub fn fromValue(value: wire.Value) sdk.Error!BlobAck {
+        return fromValueWith(decoder(), value);
+    }
+
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!BlobAck {
+        _ = alloc;
+        return .{
+            .blob_id = optionalString(value, "blob_id"),
+            .refused = boolOr(value, "refused", false),
+        };
+    }
+
+    pub fn toValue(self: BlobAck, alloc: std.mem.Allocator) wire.Error!wire.Value {
+        return wire.mapOf(alloc, &.{
+            wire.entry("blob_id", stringOrNull(self.blob_id)),
+            wire.entry("refused", .{ .boolean = self.refused }),
+        });
     }
 };
 
