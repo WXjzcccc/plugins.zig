@@ -1,0 +1,17 @@
+.{
+    .name = .plist_zig,
+    .version = "0.1.0",
+    // Zig 0.17 requires a fingerprint and derives it from the package name; if
+    // you rename the package, take the value the compiler suggests.
+    .fingerprint = 0xa3c584be0aa648e8,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // Property lists carry SDK values (`lc.wire.Value`) and dates.
+        .lovelycarve = .{ .path = "../../zig-sdk" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

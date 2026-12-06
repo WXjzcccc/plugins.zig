@@ -61,9 +61,6 @@ pub const text = @import("text.zig");
 pub const time = @import("time.zig");
 pub const TimeConversion = time.TimeConversion;
 
-/// Property lists: parsing XML and binary documents, and NSKeyedArchiver.
-pub const plist = @import("plist.zig");
-
 /// LPP v3 method names, limits and payload types (`run.start`, `file.*`, ...).
 pub const protocol = @import("protocol.zig");
 
@@ -191,7 +188,6 @@ test {
     _ = errorcodes;
     _ = text;
     _ = time;
-    _ = plist;
     _ = protocol;
     _ = schema;
     _ = icon;

@@ -19,6 +19,8 @@
         // SQLite wrapper (bundles the amalgamation) for read-only evidence
         // databases; introduced for the Android system analyzer.
         .zqlite = .{ .path = "libs/zqlite.zig" },
+        // XML/binary property lists and NSKeyedArchiver archives.
+        .plist_zig = .{ .path = "libs/plist.zig" },
     },
     .paths = .{
         "build.zig",

@@ -47,7 +47,7 @@
 - 媒体展示、消息/分组/删除等展示角色
 - 值超出字段范围时的截断与丢空（`VALUE_UNFIT`）
 - 时间换算（Unix、Unix 毫秒/微秒/纳秒、WebKit、FILETIME、Apple 绝对时间）
-- 属性列表解析（XML/二进制）与 `NSKeyedArchiver` 还原
+- 属性列表解析（XML/二进制）与 `NSKeyedArchiver` 还原（`libs/plist.zig`）
 - 测试桩（`lc.testing.Stub`）和快照
 
 ## 尚未覆盖

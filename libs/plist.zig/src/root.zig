@@ -8,10 +8,11 @@
 
 const std = @import("std");
 
-const record = @import("record.zig");
-const sdk = @import("error.zig");
-const time = @import("time.zig");
-const wire = @import("wire.zig");
+const lc = @import("lovelycarve");
+const record = lc.record;
+const sdk = lc.errorcodes;
+const time = lc.time;
+const wire = lc.wire;
 
 /// The key of the one-entry map a UID is.
 pub const UID = "CF$UID";

@@ -18,7 +18,7 @@
 `file` 字段）、`run.blob` 与 `blob` 字段、媒体展示（`MediaLayout`）、
 值超出字段范围时的截断/留空与 `VALUE_UNFIT` 告警、时间换算
 （`lc.time.TimeConversion`）、属性列表解析与 `NSKeyedArchiver` 还原
-（`lc.plist`）、四种宿主服务（`lc.services`：SQLite、文本、plist、注册表）、
+（`libs/plist.zig` 的 `plist_zig`）、四种宿主服务（`lc.services`：SQLite、文本、plist、注册表）、
 `records.read` 类型化读取（`lc.reads`）、`ref` / `geo` / `url` 字段以及
 语义特征（`withTraits`）。声明式插件包的**执行器**、宿主侧加载器与插件市场
 索引不在 Zig 插件 SDK 内（它们由 Rust 宿主/工具提供）；Rust 侧 iOS 插件也不属于
@@ -165,7 +165,6 @@ comptime {
 | `lc.errorcodes` | LPP 错误码与承载错误消息的 fault 槽（`Error` / `Fault`） |
 | `lc.text` | `splitLines` / `decodeLossy`（与 Rust 的 `str::splitlines`、`String::from_utf8_lossy` 对齐） |
 | `lc.time` | `TimeConversion`：Unix、WebKit、FILETIME、Apple 绝对时间等 epoch |
-| `lc.plist` | 属性列表解析（XML / 二进制）、`NSKeyedArchiver` 还原（`unarchive`）、`uuidText` |
 | `lc.protocol` | LPP v3 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` / `NodeAddress` …） |
 | `lc.schema` | 记录结构：`RecordSchema` / `Field` / `FieldKind` / `PropertyLayout` / `MessageLayout` / `MediaLayout` / `schemaHash` |
 | `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`FileLocation`、`RecordRef`、`Geo`、`Url`、`Blob`、`DynamicRecord`、`profile.fact` |
@@ -181,6 +180,11 @@ comptime {
 | `lc.plugin_mod` | `Plugin`（身份 + 记录结构 + 分析器注册 + `plugin.hello`） |
 | `lc.runtime` | C ABI 入口、方法分发、取消（`entry` / `exportPlugin`） |
 | `lc.testing` | 测试替身：假宿主 `Stub` 与驱动 `call` / `callOk` / `describe` / `entry` |
+
+属性列表解析是插件工具而不是协议运行时，放在 `libs/plist.zig`（模块 `plist_zig`）。
+需要它的插件像 `axml_zig` / `regf_zig` 一样在 `build.zig.zon` 加路径依赖，
+并在 `build.zig` 里 `module.addImport("plist_zig", plist.module("plist_zig"))`；
+`lc.services.Plist` 只负责从宿主取回属性列表的值。
 
 `lc.Plugin` 用 `records` 注册记录结构，用 `analyzers` 注册分析器，用 `detectors` 声明探测器：
 
@@ -655,7 +659,7 @@ Zig 版按同样的协议和宿主方法实现，接口按 Zig 的习惯做了�
 | `export_plugin!` 宏 | `comptime { lc.exportPlugin(@This()); }` | 导出同一个符号 |
 | `Timestamp`（`String`） | `Timestamp`（`[40]u8`，无分配器） | `asStr()` 取字符串，`secondsUntil` 同样要求两侧时区状态一致 |
 | `TimeConversion` | `lc.time.TimeConversion` | `read(.{ .integer = n })` / `read(.{ .float = f })`，同样的 epoch 与 "never" 规则 |
-| `plist::parse` / `plist::unarchive` | `lc.plist.parse` / `unarchive` | 没有 feature 开关，XML 与二进制属性列表总是可用 |
+| `plist::parse` / `plist::unarchive` | `plist_zig.parse` / `unarchive` | 在 `libs/plist.zig`；插件按需依赖，不在 SDK 内 |
 | `Sqlite` / `TextReader` / `Plist` / `Registry` | `lc.services` | `View` / `FileRef` 上的 `sqlite` / `text` / `plist` / `registry`；`SqliteRow.read(T, name)` 用 Zig 类型替代 `FromSqlValue` |
 | `Reads::of::<T>()` | `lc.reads.Reads.of(T, source)` | 结构体字段名即记录字段/特征角色，类型推断字段类型 |
 | `RecordRef` / `Geo` / `Url` | `lc.RecordRef` / `lc.Geo` / `lc.Url` | `ref` / `geo` / `url` 字段的值 |

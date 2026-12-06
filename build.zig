@@ -36,6 +36,8 @@ const Plugin = struct {
     cryptobin: bool = false,
     /// Whether the plugin's root module imports `zqlite` (SQLite).
     zqlite: bool = false,
+    /// Whether the plugin's root module imports `plist_zig` (property lists).
+    plist: bool = false,
 };
 
 const plugins = [_]Plugin{
@@ -108,6 +110,14 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .debug,
     });
+    const plist = b.dependency("plist_zig", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const host_plist = b.dependency("plist_zig", .{
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
 
     // ------------------------------------------------------- shared packer
 
@@ -123,6 +133,14 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run every plugin's unit tests");
     const package_step = b.step("package", "Package every plugin into dist/");
+
+    // The property-list helper is not part of the SDK; test it here so the
+    // repository's one test command covers it too.
+    const plist_tests = b.addTest(.{
+        .name = "plist-test",
+        .root_module = host_plist.module("plist_zig"),
+    });
+    test_step.dependOn(&b.addRunArtifact(plist_tests).step);
 
     // `zig build package` starts from an empty dist/: one clean run every
     // pack depends on, so the parallel packs never race over deletions.
@@ -146,6 +164,7 @@ pub fn build(b: *std.Build) void {
         if (plugin.axml) module.addImport("axml_zig", axml.module("axml_zig"));
         if (plugin.cryptobin) module.addImport("zig_cryptobin", cryptobin.module("zig_cryptobin"));
         if (plugin.zqlite) module.addImport("zqlite", zqlite.module("zqlite"));
+        if (plugin.plist) module.addImport("plist_zig", plist.module("plist_zig"));
 
         const library = b.addLibrary(.{
             .name = plugin.library,
@@ -175,6 +194,7 @@ pub fn build(b: *std.Build) void {
         if (plugin.axml) host_root.addImport("axml_zig", host_axml.module("axml_zig"));
         if (plugin.cryptobin) host_root.addImport("zig_cryptobin", host_cryptobin.module("zig_cryptobin"));
         if (plugin.zqlite) host_root.addImport("zqlite", host_zqlite.module("zqlite"));
+        if (plugin.plist) host_root.addImport("plist_zig", host_plist.module("plist_zig"));
         const tests = b.addTest(.{
             .name = b.fmt("{s}-test", .{plugin.name}),
             .root_module = host_root,

@@ -15,7 +15,6 @@ const std = @import("std");
 
 const abi = @import("abi.zig");
 const host = @import("host.zig");
-const plist_mod = @import("plist.zig");
 const protocol = @import("protocol.zig");
 const record = @import("record.zig");
 const sdk = @import("error.zig");
@@ -501,7 +500,6 @@ pub const Plist = struct {
     value: wire.Value,
     format: []const u8,
     source: record.SourceRef,
-    alloc: std.mem.Allocator,
 
     pub fn get(self: Plist, keys: []const []const u8) ?wire.Value {
         var current = self.value;
@@ -522,13 +520,11 @@ pub const Plist = struct {
             else => null,
         };
     }
-
-    /// The values of an `NSKeyedArchiver` archive, or null for another
-    /// property list.
-    pub fn unarchive(self: Plist) sdk.Error!?wire.Value {
-        return plist_mod.unarchive(self.alloc, self.value);
-    }
 };
+
+// A property list that holds an `NSKeyedArchiver` archive is resolved with
+// `plist_zig.unarchive` from libs/plist.zig: the parser lives outside the SDK
+// so plugins that never read property lists do not carry it.
 
 fn readPlist(ctx: host.Context, file: ServiceFile) sdk.Error!?Plist {
     const alloc = ctx.arena;
@@ -543,7 +539,6 @@ fn readPlist(ctx: host.Context, file: ServiceFile) sdk.Error!?Plist {
         .value = reply.get("value") orelse .nil,
         .format = reply.getString("format") orelse "",
         .source = try record.SourceRef.fromValueWith(alloc, reply.get("source") orelse .nil),
-        .alloc = alloc,
     };
 }
 
