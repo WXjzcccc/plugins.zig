@@ -28,6 +28,8 @@ pub const VERSION: u16 = 3;
 pub const MAX_READ: u64 = 4 * 1024 * 1024;
 /// Most ranges of one file.readv.
 pub const MAX_READV_RANGES: usize = 64;
+/// Records one `records.read` page returns at most.
+pub const MAX_READ_PAGE: u64 = 1000;
 /// Most bytes of one file.readv (leaves room for framing in 8 MiB).
 pub const MAX_READV_BYTES: u64 = 8 * 1024 * 1024 - 4096;
 /// Most nodes of one view.list page.
@@ -530,6 +532,36 @@ pub const BlobAck = struct {
     }
 };
 
+/// The place of a node in the evidence, whichever path shows it.
+pub const NodeAddress = struct {
+    /// Volume key.
+    root: []const u8,
+    /// Path inside that volume.
+    path: []const u8,
+    node_id: ?[]const u8 = null,
+
+    pub fn fromValue(value: wire.Value) sdk.Error!NodeAddress {
+        return fromValueWith(decoder(), value);
+    }
+
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!NodeAddress {
+        _ = alloc;
+        return .{
+            .root = try requiredString(value, "root"),
+            .path = try requiredString(value, "path"),
+            .node_id = optionalString(value, "node_id"),
+        };
+    }
+
+    pub fn toValue(self: NodeAddress, alloc: std.mem.Allocator) wire.Error!wire.Value {
+        return wire.mapOf(alloc, &.{
+            wire.entry("root", wire.str(self.root)),
+            wire.entry("path", wire.str(self.path)),
+            wire.entry("node_id", stringOrNull(self.node_id)),
+        });
+    }
+};
+
 /// A directory entry or path lookup result.
 pub const NodeInfo = struct {
     name: []const u8,
@@ -539,6 +571,8 @@ pub const NodeInfo = struct {
     deleted: bool = false,
     link_target: ?[]const u8 = null,
     timestamps: Timestamps = .{},
+    /// Where `view.stat` found the node; entries of `view.list` carry none.
+    address: ?NodeAddress = null,
 
     pub fn fromValue(value: wire.Value) sdk.Error!NodeInfo {
         return fromValueWith(decoder(), value);
@@ -552,18 +586,23 @@ pub const NodeInfo = struct {
             .deleted = boolOr(value, "deleted", false),
             .link_target = optionalString(value, "link_target"),
             .timestamps = try Timestamps.fromValueWith(alloc, objectOr(value, "timestamps")),
+            .address = switch (value.get("address") orelse wire.Value.nil) {
+                .nil => null,
+                else => |address| try NodeAddress.fromValueWith(alloc, address),
+            },
         };
     }
 
     pub fn toValue(self: NodeInfo, alloc: std.mem.Allocator) wire.Error!wire.Value {
-        return wire.mapOf(alloc, &.{
-            wire.entry("name", wire.str(self.name)),
-            wire.entry("kind", wire.str(self.kind)),
-            wire.entry("size", wire.uint(self.size)),
-            wire.entry("deleted", .{ .boolean = self.deleted }),
-            wire.entry("link_target", stringOrNull(self.link_target)),
-            wire.entry("timestamps", try self.timestamps.toValue(alloc)),
-        });
+        var entries: std.ArrayList(wire.Entry) = .empty;
+        try entries.append(alloc, wire.entry("name", wire.str(self.name)));
+        try entries.append(alloc, wire.entry("kind", wire.str(self.kind)));
+        try entries.append(alloc, wire.entry("size", wire.uint(self.size)));
+        try entries.append(alloc, wire.entry("deleted", .{ .boolean = self.deleted }));
+        try entries.append(alloc, wire.entry("link_target", stringOrNull(self.link_target)));
+        try entries.append(alloc, wire.entry("timestamps", try self.timestamps.toValue(alloc)));
+        if (self.address) |address| try entries.append(alloc, wire.entry("address", try address.toValue(alloc)));
+        return wire.mapOf(alloc, entries.items);
     }
 };
 

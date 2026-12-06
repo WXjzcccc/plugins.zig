@@ -12,12 +12,13 @@
 
 const std = @import("std");
 
-const file = @import("file.zig");
+const file_mod = @import("file.zig");
 const glob = @import("glob.zig");
 const host = @import("host.zig");
 const protocol = @import("protocol.zig");
 const record = @import("record.zig");
 const sdk = @import("error.zig");
+const services = @import("services.zig");
 const value = @import("value.zig");
 const wire = @import("wire.zig");
 
@@ -163,6 +164,59 @@ pub const View = struct {
         };
     }
 
+    /// The file at `path` as the value of a record's `file` field, or
+    /// `null` when there is none. It is not opened: the files a run opens
+    /// count as what it read.
+    pub fn file(self: View, path: []const u8) sdk.Error!?record.FileLocation {
+        const reply = try self.ctx.callHost(protocol.method.view_stat, try value.map(
+            self.ctx.arena,
+            &.{
+                value.entry("view_id", value.str(self.info.view_id)),
+                value.entry("path", value.str(path)),
+            },
+        ));
+        const info = switch (reply) {
+            .nil => return null,
+            .map => try protocol.NodeInfo.fromValueWith(self.ctx.arena, reply),
+            else => return sdk.fail(
+                "PROTOCOL_ERROR",
+                "view.stat must reply with a node map or nil",
+            ),
+        };
+        if (!std.mem.eql(u8, info.kind, "file")) return null;
+        const address = info.address orelse return null;
+        return .{ .root = address.root, .path = address.path, .node = address.node_id };
+    }
+
+    /// Opens the SQLite database at `path`; null when there is no such file.
+    pub fn sqlite(self: View, path: []const u8) sdk.Error!?services.Sqlite {
+        return services.viewSqlite(self.ctx, self.info.view_id, path);
+    }
+
+    /// [sqlite] for a SQLCipher database.
+    pub fn sqliteWithKey(
+        self: View,
+        path: []const u8,
+        key: ?services.SqliteKey,
+    ) sdk.Error!?services.Sqlite {
+        return services.viewSqliteWithKey(self.ctx, self.info.view_id, path, key);
+    }
+
+    /// Decodes the text file at `path`; null when there is no such file.
+    pub fn text(self: View, path: []const u8) sdk.Error!?services.TextReader {
+        return services.viewText(self.ctx, self.info.view_id, path);
+    }
+
+    /// Parses the property list at `path`; null when there is no such file.
+    pub fn plist(self: View, path: []const u8) sdk.Error!?services.Plist {
+        return services.viewPlist(self.ctx, self.info.view_id, path);
+    }
+
+    /// Opens the registry hive at `path`; null when there is no such file.
+    pub fn registry(self: View, path: []const u8) sdk.Error!?services.Registry {
+        return services.viewRegistry(self.ctx, self.info.view_id, path);
+    }
+
     pub fn exists(self: View, path: []const u8) sdk.Error!bool {
         return (try self.stat(path)) != null;
     }
@@ -230,7 +284,7 @@ pub const View = struct {
     /// A handle to the file at `path`, or `null` when it does not exist.
     ///
     /// Fails with the host's `VIEW_NOT_A_FILE` for a directory.
-    pub fn open(self: View, path: []const u8) sdk.Error!?file.FileRef {
+    pub fn open(self: View, path: []const u8) sdk.Error!?file_mod.FileRef {
         const reply = try self.ctx.callHost(protocol.method.view_open, try value.map(
             self.ctx.arena,
             &.{
@@ -240,7 +294,7 @@ pub const View = struct {
         ));
         return switch (reply) {
             .nil => null,
-            .map => file.FileRef.init(
+            .map => file_mod.FileRef.init(
                 self.ctx,
                 try protocol.FileInfo.fromValueWith(self.ctx.arena, reply),
             ),
@@ -253,7 +307,7 @@ pub const View = struct {
         };
     }
 
-    /// The whole file at `path` (see [`file.FileRef.readAll`]), or `null`.
+    /// The whole file at `path` (see [`file_mod.FileRef.readAll`]), or `null`.
     pub fn read(self: View, path: []const u8, cap: u64) sdk.Error!?[]u8 {
         const opened = try self.open(path) orelse return null;
         return try opened.readAll(cap);
@@ -520,6 +574,40 @@ test "stat decodes a node or reports a missing path" {
     try testing.expectEqual(null, try view.stat("etc/missing"));
     try testing.expect(!try view.exists("etc/missing"));
     try testing.expect(!try view.isFile("etc/missing"));
+}
+
+test "file gives the evidence location of a file without opening it" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    defer sdk.clear();
+
+    const node = try wire.mapOf(alloc, &.{
+        wire.entry("name", wire.str("passwd")),
+        wire.entry("kind", wire.str("file")),
+        wire.entry("address", try wire.mapOf(alloc, &.{
+            wire.entry("root", wire.str("part:1")),
+            wire.entry("path", wire.str("etc/passwd")),
+            wire.entry("node_id", wire.str("n-7")),
+        })),
+    });
+    const directory = try wire.mapOf(alloc, &.{
+        wire.entry("name", wire.str("etc")),
+        wire.entry("kind", wire.str("dir")),
+    });
+    var stub = TestHost{ .alloc = alloc, .replies = &.{ node, directory } };
+    const view = View.init(testContext(alloc, &stub), fixtureView());
+
+    const location = (try view.file("etc/passwd")).?;
+    try testing.expectEqualStrings("part:1", location.root);
+    try testing.expectEqualStrings("etc/passwd", location.path);
+    try testing.expectEqualStrings("n-7", location.node.?);
+    try testing.expectEqual(null, try view.file("etc"));
+    // The file was only stat'ed, never opened.
+    try testing.expectEqual(@as(usize, 2), stub.calls.items.len);
+    for (stub.calls.items) |method| {
+        try testing.expectEqualStrings(protocol.method.view_stat, method);
+    }
 }
 
 test "list pages until the reported total and rejects an inconsistent page" {

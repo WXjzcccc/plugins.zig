@@ -38,6 +38,8 @@ pub const MAX_JSON_DEPTH: usize = 8;
 pub const MAX_JSON_ENTRIES: usize = 4096;
 /// Most record types one plugin may register.
 pub const MAX_RECORD_TYPES: usize = 256;
+/// Most key fields one `ref` value names.
+pub const MAX_REF_KEYS: usize = 16;
 /// Longest rendered title.
 pub const MAX_TITLE_BYTES: usize = 1024;
 
@@ -69,10 +71,16 @@ pub const FieldKind = enum {
     list,
     /// Structured data without a fixed shape.
     json,
+    /// Another record, named by its key fields: `{ <field id>: value, ... }`.
+    reference,
     /// A file (or a byte range of one) in the evidence: `{ root, path, ... }`.
     file,
-    /// Bytes this run uploaded through `run.blob`: `{ id, mime }`.
+    /// Bytes this run uploaded through `run.blob`: `{ blob, mime }`.
     blob,
+    /// A position in degrees: `{ lat, lon, accuracy? }`.
+    geo,
+    /// An address with a scheme (`https:`, `file:`, ...).
+    url,
 
     /// The protocol name of this kind (size, enum, ...).
     pub fn as_str(self: FieldKind) []const u8 {
@@ -90,16 +98,28 @@ pub const FieldKind = enum {
             .enumeration => "enum",
             .list => "list",
             .json => "json",
+            .reference => "ref",
             .file => "file",
             .blob => "blob",
+            .geo => "geo",
+            .url => "url",
         };
     }
 
     /// Whether keyword search looks into values of this kind.
     pub fn searchable(self: FieldKind) bool {
         return switch (self) {
-            .text, .path, .hash, .ip, .enumeration, .list => true,
-            .int, .float, .boolean, .timestamp, .size, .duration, .json, .file, .blob => false,
+            .text, .path, .hash, .ip, .enumeration, .list, .url => true,
+            .int, .float, .boolean, .timestamp, .size, .duration, .json, .reference, .file, .blob, .geo => false,
+        };
+    }
+
+    /// Whether values of this kind are maps stored as JSON text (`ref`,
+    /// `file`, `geo`).
+    pub fn isStructured(self: FieldKind) bool {
+        return switch (self) {
+            .reference, .file, .geo => true,
+            else => false,
         };
     }
 };
@@ -119,12 +139,15 @@ pub const Field = struct {
     /// Identifies the record together with the other key fields; key fields
     /// form the default title and get an index.
     key: bool = false,
-    /// Kept in the record but not shown as a table column.
+    /// Kept in the record but not shown as a table column by default; the
+    /// user can show it in the table's column chooser.
     hidden: bool = false,
     /// Timeline role (login, modified, ...) of a timestamp field; such
     /// fields are projected into the case timeline.
     timeline: ?[]const u8 = null,
     choices: []const Choice = &.{},
+    /// The record type a `ref` field points to.
+    references: ?[]const u8 = null,
 
     pub fn new(id: []const u8, label: []const u8, kind: FieldKind) Field {
         return .{ .id = id, .label = label, .kind = kind };
@@ -155,6 +178,13 @@ pub const Field = struct {
     pub fn withChoices(self: Field, choices: []const Choice) Field {
         var field = self;
         field.choices = choices;
+        return field;
+    }
+
+    /// Names the record type a `ref` field points to.
+    pub fn withReferences(self: Field, record_type: []const u8) Field {
+        var field = self;
+        field.references = record_type;
         return field;
     }
 };
@@ -286,6 +316,113 @@ pub const PropertyLayout = struct {
     }
 };
 
+/// One role of a semantic trait.
+pub const TraitRole = struct {
+    name: []const u8,
+    required: bool,
+    kinds: []const FieldKind,
+};
+
+/// A semantic trait the SDK defines.
+pub const TraitDefinition = struct {
+    name: []const u8,
+    roles: []const TraitRole,
+};
+
+const IDENTIFIER_KINDS = [_]FieldKind{ .text, .hash, .enumeration, .int, .path, .ip };
+const TEXT_KINDS = [_]FieldKind{.text};
+const TIME_KINDS = [_]FieldKind{.timestamp};
+
+/// Every trait, in the order views list them. `message` is declared through
+/// the record's messages layout, not through a trait entry.
+pub const TRAITS = [_]TraitDefinition{
+    .{ .name = "message", .roles = &.{
+        .{ .name = "body", .required = true, .kinds = &TEXT_KINDS },
+        .{ .name = "time", .required = false, .kinds = &TIME_KINDS },
+        .{ .name = "sender", .required = false, .kinds = &.{ .text, .enumeration } },
+        .{ .name = "outgoing", .required = false, .kinds = &.{.boolean} },
+    } },
+    .{ .name = "account", .roles = &.{
+        .{ .name = "id", .required = true, .kinds = &IDENTIFIER_KINDS },
+        .{ .name = "name", .required = false, .kinds = &TEXT_KINDS },
+    } },
+    .{ .name = "contact", .roles = &.{
+        .{ .name = "id", .required = true, .kinds = &IDENTIFIER_KINDS },
+        .{ .name = "name", .required = false, .kinds = &TEXT_KINDS },
+        .{ .name = "account", .required = false, .kinds = &IDENTIFIER_KINDS },
+    } },
+    .{ .name = "location", .roles = &.{
+        .{ .name = "position", .required = true, .kinds = &.{.geo} },
+        .{ .name = "time", .required = false, .kinds = &TIME_KINDS },
+    } },
+    .{ .name = "web_visit", .roles = &.{
+        .{ .name = "url", .required = true, .kinds = &.{.url} },
+        .{ .name = "title", .required = false, .kinds = &TEXT_KINDS },
+        .{ .name = "time", .required = false, .kinds = &TIME_KINDS },
+    } },
+    .{ .name = "call", .roles = &.{
+        .{ .name = "party", .required = true, .kinds = &IDENTIFIER_KINDS },
+        .{ .name = "time", .required = false, .kinds = &TIME_KINDS },
+        .{ .name = "duration", .required = false, .kinds = &.{.duration} },
+        .{ .name = "direction", .required = false, .kinds = &.{ .enumeration, .text, .boolean } },
+    } },
+};
+
+/// The trait with `name`, if the SDK defines it.
+pub fn traitDefinition(name: []const u8) ?*const TraitDefinition {
+    for (&TRAITS) |*definition| {
+        if (std.mem.eql(u8, definition.name, name)) return definition;
+    }
+    return null;
+}
+
+/// One role -> field mapping of a trait a record implements.
+pub const TraitRoleRef = struct {
+    role: []const u8,
+    field: []const u8,
+};
+
+/// A semantic trait a record type takes on: trait name and its role map.
+pub const Trait = struct {
+    name: []const u8,
+    roles: []const TraitRoleRef,
+};
+
+/// Checks declared traits against the definitions and the fields.
+fn validateTraits(traits: []const Trait, fields: []const Field) ValidateError!void {
+    for (traits, 0..) |trait, index| {
+        if (std.mem.eql(u8, trait.name, "message")) return error.InvalidSchema;
+        const definition = traitDefinition(trait.name) orelse return error.InvalidSchema;
+        for (traits[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.name, trait.name)) return error.InvalidSchema;
+        }
+        for (trait.roles, 0..) |mapping, role_index| {
+            const role = for (definition.roles) |candidate| {
+                if (std.mem.eql(u8, candidate.name, mapping.role)) break candidate;
+            } else return error.InvalidSchema;
+            const field = for (fields) |candidate| {
+                if (std.mem.eql(u8, candidate.id, mapping.field)) break candidate;
+            } else return error.InvalidSchema;
+            var kind_ok = false;
+            for (role.kinds) |kind| {
+                if (field.kind == kind) kind_ok = true;
+            }
+            if (!kind_ok) return error.InvalidSchema;
+            for (trait.roles[0..role_index]) |earlier| {
+                if (std.mem.eql(u8, earlier.role, mapping.role)) return error.InvalidSchema;
+            }
+        }
+        for (definition.roles) |role| {
+            if (!role.required) continue;
+            var found = false;
+            for (trait.roles) |mapping| {
+                if (std.mem.eql(u8, mapping.role, role.name)) found = true;
+            }
+            if (!found) return error.InvalidSchema;
+        }
+    }
+}
+
 /// The shape of one record type.
 pub const RecordSchema = struct {
     /// Namespaced lowercase type (linux.login).
@@ -307,6 +444,8 @@ pub const RecordSchema = struct {
     messages: ?MessageLayout = null,
     /// A thumbnail/player field instead of the plain cell.
     media: ?MediaLayout = null,
+    /// Semantic traits besides `message`: trait name and its role map.
+    traits: []const Trait = &.{},
     /// A field whose values split the result item into sub-items of the result
     /// tree (a mail folder, a calendar, an account).
     group: ?[]const u8 = null,
@@ -374,6 +513,52 @@ pub const RecordSchema = struct {
         return schema;
     }
 
+    /// Declares the semantic traits (`account`, `contact`, `location`,
+    /// `web_visit`, `call`) the type implements and their role maps:
+    ///
+    ///     .withTraits(&.{.{ .name = "account", .roles = &.{
+    ///         .{ .role = "id", .field = "wxid" },
+    ///         .{ .role = "name", .field = "nickname" },
+    ///     }}})
+    pub fn withTraits(self: RecordSchema, traits: []const Trait) RecordSchema {
+        var schema = self;
+        schema.traits = traits;
+        return schema;
+    }
+
+    /// Alias of [withTraits], matching the Rust builder's name.
+    pub fn implements(self: RecordSchema, traits: []const Trait) RecordSchema {
+        return self.withTraits(traits);
+    }
+
+    /// The traits this type implements, `message` included when it has a
+    /// messages layout.
+    pub fn implementedTraits(self: RecordSchema, alloc: std.mem.Allocator) ![]const []const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        if (self.messages != null) try names.append(alloc, "message");
+        for (self.traits) |trait| try names.append(alloc, trait.name);
+        return names.toOwnedSlice(alloc);
+    }
+
+    /// The field id that plays `role` of `trait`, when the type implements it.
+    pub fn traitRole(self: RecordSchema, trait: []const u8, role: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, trait, "message")) {
+            const layout = self.messages orelse return null;
+            if (std.mem.eql(u8, role, "body")) return layout.body;
+            if (std.mem.eql(u8, role, "time")) return layout.time;
+            if (std.mem.eql(u8, role, "sender")) return layout.sender;
+            if (std.mem.eql(u8, role, "outgoing")) return layout.outgoing;
+            return null;
+        }
+        for (self.traits) |entry| {
+            if (!std.mem.eql(u8, entry.name, trait)) continue;
+            for (entry.roles) |mapping| {
+                if (std.mem.eql(u8, mapping.role, role)) return mapping.field;
+            }
+        }
+        return null;
+    }
+
     /// Position of field `id`, or null when the type has no such field.
     pub fn fieldIndex(self: RecordSchema, id: []const u8) ?usize {
         for (self.fields, 0..) |field, index| {
@@ -410,6 +595,12 @@ pub const RecordSchema = struct {
                     }
                 }
             }
+            if (field.references) |target| {
+                if (field.kind != .reference) return error.InvalidSchema;
+                if (!validRecordType(target)) return error.InvalidSchema;
+            } else if (field.kind == .reference) {
+                return error.InvalidSchema;
+            }
         }
         if (self.properties) |layout| {
             if (!self.validLayout(layout)) return error.InvalidSchema;
@@ -430,6 +621,7 @@ pub const RecordSchema = struct {
             const index = self.fieldIndex(id) orelse return error.InvalidSchema;
             if (self.fields[index].kind != .boolean) return error.InvalidSchema;
         }
+        try validateTraits(self.traits, self.fields);
         if (self.title) |template| {
             if (!self.validTitle(template)) return error.InvalidSchema;
         }
@@ -440,8 +632,8 @@ pub const RecordSchema = struct {
     fn validGroup(self: RecordSchema, id: []const u8) bool {
         const index = self.fieldIndex(id) orelse return false;
         return switch (self.fields[index].kind) {
-            .text, .enumeration, .boolean, .int, .path, .ip, .hash => true,
-            .float, .timestamp, .size, .duration, .list, .json, .file, .blob => false,
+            .text, .enumeration, .boolean, .int, .path, .ip, .hash, .url => true,
+            .float, .timestamp, .size, .duration, .list, .json, .reference, .file, .blob, .geo => false,
         };
     }
 
@@ -495,8 +687,16 @@ pub const RecordSchema = struct {
     pub fn renderTitle(self: RecordSchema, alloc: std.mem.Allocator, values: []const wire.Value) ![]const u8 {
         const text = struct {
             fn display(allocator: std.mem.Allocator, schema: RecordSchema, all: []const wire.Value, index: usize) []const u8 {
-                _ = schema;
                 if (index >= all.len) return "";
+                if (index < schema.fields.len) {
+                    const field = schema.fields[index];
+                    switch (all[index]) {
+                        .string => |found| for (field.choices) |choice| {
+                            if (std.mem.eql(u8, choice.id, found)) return choice.label;
+                        },
+                        else => {},
+                    }
+                }
                 return displayValue(allocator, all[index]) catch "";
             }
         }.display;
@@ -514,7 +714,12 @@ pub const RecordSchema = struct {
                 }
                 if (std.mem.indexOfScalar(u8, after, '}')) |end| {
                     if (self.fieldIndex(after[0..end])) |index| {
-                        try out.appendSlice(alloc, text(alloc, self, values, index));
+                        const value = text(alloc, self, values, index);
+                        // A missing value takes the space before it along.
+                        if (value.len == 0 and out.items.len > 0 and out.items[out.items.len - 1] == ' ') {
+                            _ = out.pop();
+                        }
+                        try out.appendSlice(alloc, value);
                     }
                     rest = after[end + 1 ..];
                 } else {
@@ -557,7 +762,7 @@ pub const RecordSchema = struct {
         try entries.append(alloc, wire.entry("label", .{ .string = self.label }));
         if (self.title) |title| try entries.append(alloc, wire.entry("title", .{ .string = title }));
         if (self.category) |category| try entries.append(alloc, wire.entry("category", .{ .string = category }));
-        if (self.icon) |svg| try entries.append(alloc, wire.entry("icon", .{ .string = svg }));
+        if (self.icon) |svg| try entries.append(alloc, wire.entry("icon", .{ .string = try icon.canonical(alloc, svg) }));
         if (self.properties) |layout| {
             var layout_entries: std.ArrayList(wire.Entry) = .empty;
             try layout_entries.append(alloc, wire.entry("value", .{ .string = layout.value }));
@@ -573,20 +778,49 @@ pub const RecordSchema = struct {
             if (layout.outgoing) |outgoing| try layout_entries.append(alloc, wire.entry("outgoing", .{ .string = outgoing }));
             try entries.append(alloc, wire.entry("messages", try mapOf(alloc, layout_entries.items)));
         }
+        if (self.group) |group| try entries.append(alloc, wire.entry("group", .{ .string = group }));
+        if (self.deleted) |deleted| try entries.append(alloc, wire.entry("deleted", .{ .string = deleted }));
         if (self.media) |layout| {
             var layout_entries: std.ArrayList(wire.Entry) = .empty;
             try layout_entries.append(alloc, wire.entry("field", .{ .string = layout.field }));
             if (layout.caption) |caption| try layout_entries.append(alloc, wire.entry("caption", .{ .string = caption }));
             try entries.append(alloc, wire.entry("media", try mapOf(alloc, layout_entries.items)));
         }
-        if (self.group) |group| try entries.append(alloc, wire.entry("group", .{ .string = group }));
-        if (self.deleted) |deleted| try entries.append(alloc, wire.entry("deleted", .{ .string = deleted }));
+        if (self.traits.len != 0) {
+            try entries.append(alloc, wire.entry("traits", try traitsValue(alloc, self.traits)));
+        }
         const fields = try alloc.alloc(wire.Value, self.fields.len);
         for (self.fields, 0..) |field, index| fields[index] = try fieldToValue(alloc, field);
         try entries.append(alloc, wire.entry("fields", try arrayOf(alloc, fields)));
         return mapOf(alloc, entries.items);
     }
 };
+
+/// The trait map of a schema: trait name -> (role -> field id), both sorted
+/// like the Rust SDK's `BTreeMap`.
+fn traitsValue(alloc: std.mem.Allocator, traits: []const Trait) sdk.Error!wire.Value {
+    const sorted = try alloc.dupe(Trait, traits);
+    std.mem.sort(Trait, sorted, {}, struct {
+        fn lessThan(_: void, left: Trait, right: Trait) bool {
+            return std.mem.order(u8, left.name, right.name) == .lt;
+        }
+    }.lessThan);
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    for (sorted) |trait| {
+        const roles = try alloc.dupe(TraitRoleRef, trait.roles);
+        std.mem.sort(TraitRoleRef, roles, {}, struct {
+            fn lessThan(_: void, left: TraitRoleRef, right: TraitRoleRef) bool {
+                return std.mem.order(u8, left.role, right.role) == .lt;
+            }
+        }.lessThan);
+        const role_entries = try alloc.alloc(wire.Entry, roles.len);
+        for (roles, role_entries) |mapping, *slot| {
+            slot.* = wire.entry(mapping.role, wire.str(mapping.field));
+        }
+        try entries.append(alloc, wire.entry(trait.name, try mapOf(alloc, role_entries)));
+    }
+    return mapOf(alloc, entries.items);
+}
 
 /// `wire.mapOf` with the wire error set mapped to the SDK's: a schema map only
 /// fails to build when memory runs out.
@@ -622,6 +856,9 @@ fn fieldToValue(alloc: std.mem.Allocator, field: Field) sdk.Error!wire.Value {
             });
         }
         try entries.append(alloc, wire.entry("choices", try arrayOf(alloc, choices)));
+    }
+    if (field.references) |target| {
+        try entries.append(alloc, wire.entry("references", wire.str(target)));
     }
     return mapOf(alloc, entries.items);
 }
@@ -718,6 +955,7 @@ pub fn validateValue(field: Field, value: wire.Value) error{ InvalidRecord, OutO
         },
         .size => switch (value) {
             .uint => {},
+            .int => |integer| if (integer < 0) return error.InvalidRecord,
             else => return error.InvalidRecord,
         },
         .float, .duration => {
@@ -762,9 +1000,98 @@ pub fn validateValue(field: Field, value: wire.Value) error{ InvalidRecord, OutO
             var entries: usize = 0;
             try validateJson(value, 0, &entries);
         },
+        .reference => try validateRef(value),
         .blob => try validateBlob(value),
         .file => try validateFile(value),
+        .geo => try validateGeo(value),
+        .url => try validateUrl(value),
     }
+}
+
+/// A `ref` value: the key field values of the referenced record, as a map of
+/// field id to text, integer or boolean.
+fn validateRef(value: wire.Value) error{InvalidRecord}!void {
+    const entries = switch (value) {
+        .map => |items| items,
+        else => return error.InvalidRecord,
+    };
+    if (entries.len == 0 or entries.len > MAX_REF_KEYS) return error.InvalidRecord;
+    for (entries, 0..) |item, index| {
+        if (!validIdentifier(item.key)) return error.InvalidRecord;
+        for (entries[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.key, item.key)) return error.InvalidRecord;
+        }
+        switch (item.value) {
+            .nil, .boolean, .int, .uint => {},
+            .string => |text_value| if (text_value.len > MAX_TEXT_BYTES) return error.InvalidRecord,
+            else => return error.InvalidRecord,
+        }
+    }
+}
+
+/// A `geo` value: `lat` / `lon` in degrees, optional `accuracy` in meters.
+fn validateGeo(value: wire.Value) error{InvalidRecord}!void {
+    const entries = switch (value) {
+        .map => |items| items,
+        else => return error.InvalidRecord,
+    };
+    var lat: ?f64 = null;
+    var lon: ?f64 = null;
+    for (entries, 0..) |item, index| {
+        for (entries[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.key, item.key)) return error.InvalidRecord;
+        }
+        if (std.mem.eql(u8, item.key, "lat")) {
+            lat = valueFloat(item.value) orelse return error.InvalidRecord;
+            if (!std.math.isFinite(lat.?) or @abs(lat.?) > 90.0) return error.InvalidRecord;
+        } else if (std.mem.eql(u8, item.key, "lon")) {
+            lon = valueFloat(item.value) orelse return error.InvalidRecord;
+            if (!std.math.isFinite(lon.?) or @abs(lon.?) > 180.0) return error.InvalidRecord;
+        } else if (std.mem.eql(u8, item.key, "accuracy")) {
+            switch (item.value) {
+                .nil => {},
+                else => {
+                    const accuracy = valueFloat(item.value) orelse return error.InvalidRecord;
+                    if (!std.math.isFinite(accuracy) or accuracy < 0.0) return error.InvalidRecord;
+                },
+            }
+        } else {
+            return error.InvalidRecord;
+        }
+    }
+    if (lat == null or lon == null) return error.InvalidRecord;
+}
+
+/// A `url` value: text that starts with a scheme (`https:`, `file:`, ...).
+fn validateUrl(value: wire.Value) error{InvalidRecord}!void {
+    const text_value = switch (value) {
+        .string => |text_value| text_value,
+        else => return error.InvalidRecord,
+    };
+    if (text_value.len > MAX_TEXT_BYTES) return error.InvalidRecord;
+    if (!hasUrlScheme(text_value)) return error.InvalidRecord;
+}
+
+fn hasUrlScheme(text_value: []const u8) bool {
+    const colon = std.mem.indexOfScalar(u8, text_value, ':') orelse return false;
+    if (colon == 0) return false;
+    for (text_value[0..colon], 0..) |byte, index| {
+        const ok = if (index == 0)
+            std.ascii.isAlphabetic(byte)
+        else
+            std.ascii.isAlphanumeric(byte) or byte == '+' or byte == '-' or byte == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+fn valueFloat(value: wire.Value) ?f64 {
+    return switch (value) {
+        .float => |number| number,
+        .uint => |number| @floatFromInt(number),
+        .int => |number| @floatFromInt(number),
+        else => null,
+    };
 }
 
 fn validateBlob(value: wire.Value) error{InvalidRecord}!void {
@@ -774,7 +1101,7 @@ fn validateBlob(value: wire.Value) error{InvalidRecord}!void {
     };
     var id: ?[]const u8 = null;
     var mime: ?[]const u8 = null;
-    for (entries) |item| {
+    for (entries, 0..) |item, index| {
         if (std.mem.eql(u8, item.key, "blob")) {
             id = switch (item.value) {
                 .string => |text_value| text_value,
@@ -785,6 +1112,11 @@ fn validateBlob(value: wire.Value) error{InvalidRecord}!void {
                 .string => |text_value| text_value,
                 else => return error.InvalidRecord,
             };
+        } else {
+            return error.InvalidRecord;
+        }
+        for (entries[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.key, item.key)) return error.InvalidRecord;
         }
     }
     if (id == null or id.?.len == 0 or mime == null or mime.?.len == 0) return error.InvalidRecord;
@@ -797,7 +1129,7 @@ fn validateFile(value: wire.Value) error{InvalidRecord}!void {
     };
     var root: ?[]const u8 = null;
     var path: ?[]const u8 = null;
-    for (entries) |item| {
+    for (entries, 0..) |item, index| {
         if (std.mem.eql(u8, item.key, "root")) {
             root = switch (item.value) {
                 .string => |text_value| text_value,
@@ -808,6 +1140,23 @@ fn validateFile(value: wire.Value) error{InvalidRecord}!void {
                 .string => |text_value| text_value,
                 else => return error.InvalidRecord,
             };
+        } else if (std.mem.eql(u8, item.key, "offset") or std.mem.eql(u8, item.key, "length")) {
+            switch (item.value) {
+                .nil => {},
+                .uint => {},
+                else => return error.InvalidRecord,
+            }
+        } else if (std.mem.eql(u8, item.key, "mime") or std.mem.eql(u8, item.key, "node")) {
+            switch (item.value) {
+                .nil => {},
+                .string => {},
+                else => return error.InvalidRecord,
+            }
+        } else {
+            return error.InvalidRecord;
+        }
+        for (entries[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.key, item.key)) return error.InvalidRecord;
         }
     }
     if (root == null or root.?.len == 0 or path == null or path.?.len == 0) return error.InvalidRecord;
@@ -834,6 +1183,145 @@ fn validateJson(value: wire.Value, depth: usize, entries: *usize) error{ Invalid
     }
 }
 
+/// Makes `value` valid for `field`: long texts and lists are cut, anything
+/// else the field cannot hold is dropped. Returns what was wrong with the
+/// original, `null` for a valid value. A value of another type is a mistake
+/// of the analyzer and an error.
+pub fn fitValue(
+    alloc: std.mem.Allocator,
+    field: Field,
+    value: *wire.Value,
+) error{ InvalidRecord, OutOfMemory }!?[]const u8 {
+    validateValue(field, value.*) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidRecord => {
+            if (!hasType(field.kind, value.*)) return error.InvalidRecord;
+            const problem = unfitProblem(field.kind);
+            switch (value.*) {
+                .string => |text_value| {
+                    const cut = try shortenText(alloc, text_value);
+                    const candidate: wire.Value = .{ .string = cut };
+                    if (validateValue(field, candidate)) |_| {
+                        value.* = candidate;
+                    } else |candidate_err| switch (candidate_err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        error.InvalidRecord => value.* = .nil,
+                    }
+                },
+                .array => |items| {
+                    if (field.kind != .list) {
+                        value.* = .nil;
+                    } else {
+                        const cut = try shortenList(alloc, items);
+                        const candidate: wire.Value = .{ .array = cut };
+                        if (validateValue(field, candidate)) |_| {
+                            value.* = candidate;
+                        } else |candidate_err| switch (candidate_err) {
+                            error.OutOfMemory => return error.OutOfMemory,
+                            error.InvalidRecord => value.* = .nil,
+                        }
+                    }
+                },
+                else => value.* = .nil,
+            }
+            return problem;
+        },
+    };
+    return null;
+}
+
+/// Whether `value` is of the type values of `kind` have.
+fn hasType(kind: FieldKind, value: wire.Value) bool {
+    return switch (kind) {
+        .text, .path, .hash, .ip, .enumeration, .timestamp => switch (value) {
+            .string => true,
+            else => false,
+        },
+        .int, .size => switch (value) {
+            .uint, .int => true,
+            else => false,
+        },
+        .float, .duration => switch (value) {
+            .uint, .int, .float => true,
+            else => false,
+        },
+        .boolean => switch (value) {
+            .boolean => true,
+            else => false,
+        },
+        .list => switch (value) {
+            .array => |items| blk: {
+                for (items) |item| {
+                    switch (item) {
+                        .string => {},
+                        else => break :blk false,
+                    }
+                }
+                break :blk true;
+            },
+            else => false,
+        },
+        .json => true,
+        .reference, .file, .blob, .geo => switch (value) {
+            .map => true,
+            else => false,
+        },
+        .url => switch (value) {
+            .string => true,
+            else => false,
+        },
+    };
+}
+
+/// Why a value of this kind did not fit, for the run's `VALUE_UNFIT` warning.
+fn unfitProblem(kind: FieldKind) []const u8 {
+    return switch (kind) {
+        .text, .path, .hash, .ip => "文本超过字段上限",
+        .enumeration => "取值不在声明的选项内",
+        .timestamp => "不是有效的时间",
+        .int => "不是整数",
+        .size => "必须是非负整数",
+        .float => "不是有限的数值",
+        .duration => "必须是非负的秒数",
+        .boolean => "不是布尔值",
+        .list => "列表超过字段上限",
+        .json => "JSON 超过层数、条目或文本上限",
+        .reference => "引用的键不完整",
+        .file => "文件位置不完整",
+        .blob => "blob 引用不完整",
+        .geo => "坐标不在有效范围内",
+        .url => "不是带 scheme 的地址",
+    };
+}
+
+/// The start of `text` that fits a field, marked as cut.
+fn shortenText(alloc: std.mem.Allocator, text_value: []const u8) error{OutOfMemory}![]const u8 {
+    if (text_value.len <= MAX_TEXT_BYTES) return text_value;
+    const mark = "…";
+    var end = MAX_TEXT_BYTES - mark.len;
+    while (end > 0 and (text_value[end] & 0xc0) == 0x80) end -= 1;
+    return std.fmt.allocPrint(alloc, "{s}{s}", .{ text_value[0..end], mark });
+}
+
+/// The leading items of `items` that fit a field, in order.
+fn shortenList(
+    alloc: std.mem.Allocator,
+    items: []const wire.Value,
+) error{OutOfMemory}![]const wire.Value {
+    var kept: std.ArrayList(wire.Value) = .empty;
+    var total: usize = 0;
+    for (items[0..@min(items.len, MAX_LIST_ITEMS)]) |item| {
+        const text_value = switch (item) {
+            .string => |text_value| text_value,
+            else => break,
+        };
+        if (text_value.len > MAX_TEXT_BYTES - total) break;
+        total += text_value.len;
+        try kept.append(alloc, item);
+    }
+    return kept.toOwnedSlice(alloc);
+}
+
 /// How a value reads as text (list items joined with ", "); numbers and
 /// booleans use their plain decimal form.
 pub fn displayValue(alloc: std.mem.Allocator, value: wire.Value) ![]const u8 {
@@ -856,6 +1344,16 @@ pub fn displayValue(alloc: std.mem.Allocator, value: wire.Value) ![]const u8 {
             break :blk out.items;
         },
         .map => |pairs| blk: {
+            // A position reads as its coordinates, a file as its path.
+            if (value.get("lat")) |latitude| {
+                if (value.get("lon")) |longitude| {
+                    break :blk try std.fmt.allocPrint(alloc, "{s}, {s}", .{
+                        try displayValue(alloc, latitude),
+                        try displayValue(alloc, longitude),
+                    });
+                }
+            }
+            if (value.get("path")) |path| break :blk try displayValue(alloc, path);
             var out: std.ArrayList(u8) = .empty;
             try out.append(alloc, '{');
             for (pairs, 0..) |pair, index| {
@@ -1051,6 +1549,226 @@ test "titles follow the template, then the key fields, then the label" {
     try testing.expectEqualStrings("用户", try plain.renderTitle(alloc, &values_nil));
 }
 
+test "titles use choice labels and drop the space of a missing value" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const outcomes = [_]Choice{
+        .{ .id = "success", .label = "成功" },
+        .{ .id = "failure", .label = "失败" },
+    };
+    const fields = [_]Field{
+        Field.new("user", "用户", .text).asKey(),
+        Field.new("terminal", "终端", .text),
+        Field.new("outcome", "结果", .enumeration).withChoices(&outcomes),
+    };
+    const schema = RecordSchema.new("test.login", "登录", &fields)
+        .withTitle("{user} {terminal} {outcome}");
+    const values = [_]wire.Value{ .{ .string = "root" }, .nil, .{ .string = "success" } };
+    try testing.expectEqualStrings("root 成功", try schema.renderTitle(alloc, &values));
+
+    const only = schema.withTitle("{outcome}");
+    try testing.expectEqualStrings("成功", try only.renderTitle(alloc, &values));
+}
+
+test "display values render positions and file paths" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const place = try wire.mapOf(alloc, &.{
+        wire.entry("lat", .{ .float = 22.5 }),
+        wire.entry("lon", .{ .float = 114.0 }),
+    });
+    try testing.expectEqualStrings("22.5, 114", try displayValue(alloc, place));
+
+    const file = try wire.mapOf(alloc, &.{
+        wire.entry("root", wire.str("part:1")),
+        wire.entry("path", wire.str("var/log/auth.log")),
+    });
+    try testing.expectEqualStrings("var/log/auth.log", try displayValue(alloc, file));
+}
+
+test "values that do not fit are cut or dropped with a reason" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const text_field = Field.new("value", "值", .text);
+    var huge: [300_000]u8 = @splat('x');
+    var value: wire.Value = .{ .string = &huge };
+    try testing.expect((try fitValue(alloc, text_field, &value)) != null);
+    try testing.expect(value.string.len <= MAX_TEXT_BYTES);
+    try testing.expect(std.mem.endsWith(u8, value.string, "…"));
+
+    var place: wire.Value = try wire.mapOf(alloc, &.{
+        wire.entry("lat", .{ .float = -180.0 }),
+        wire.entry("lon", .{ .float = -180.0 }),
+    });
+    try testing.expect((try fitValue(alloc, Field.new("where", "位置", .file), &place)) != null);
+    try testing.expect(switch (place) {
+        .nil => true,
+        else => false,
+    });
+
+    var chunk: [1000]u8 = @splat('x');
+    const items: [1000]wire.Value = @splat(.{ .string = &chunk });
+    var list: wire.Value = .{ .array = &items };
+    try testing.expect((try fitValue(alloc, Field.new("items", "项目", .list), &list)) != null);
+    try testing.expectEqual(@as(usize, MAX_TEXT_BYTES / chunk.len), list.array.len);
+
+    var wrong: wire.Value = .{ .string = "12" };
+    try testing.expectError(
+        error.InvalidRecord,
+        fitValue(alloc, Field.new("count", "数量", .int), &wrong),
+    );
+}
+
+test "ref, geo, url and trait fields validate and serialize" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const fields = [_]Field{
+        Field.new("wxid", "账号", .text).asKey(),
+        Field.new("nickname", "昵称", .text),
+        Field.new("site", "网址", .url),
+        Field.new("where", "位置", .geo),
+        Field.new("target", "关联账号", .reference).withReferences("chat.account"),
+        Field.new("seen", "时间", .timestamp),
+    };
+    const traits = [_]Trait{
+        .{ .name = "account", .roles = &.{
+            .{ .role = "id", .field = "wxid" },
+            .{ .role = "name", .field = "nickname" },
+        } },
+        .{ .name = "web_visit", .roles = &.{
+            .{ .role = "url", .field = "site" },
+            .{ .role = "time", .field = "seen" },
+        } },
+        .{ .name = "location", .roles = &.{
+            .{ .role = "position", .field = "where" },
+        } },
+    };
+    const schema = RecordSchema.new("chat.account", "账号", &fields)
+        .withIcon(icon.EXAMPLE_ICON)
+        .withTraits(&traits);
+    try schema.validate();
+
+    const target = try wire.mapOf(alloc, &.{wire.entry("wxid", wire.str("wxid_a"))});
+    const place = try wire.mapOf(alloc, &.{
+        wire.entry("lat", .{ .float = 22.5 }),
+        wire.entry("lon", .{ .float = 114.0 }),
+        wire.entry("accuracy", .{ .float = 12.0 }),
+    });
+    try schema.validateValues(&.{
+        wire.str("wxid_a"),
+        wire.str("昵称"),
+        wire.str("https://example.com/"),
+        place,
+        target,
+        wire.str("2024-01-02T03:04:05Z"),
+    });
+
+    const encoded = try schema.toValue(alloc);
+    const target_field = encoded.get("fields").?.array[4];
+    try testing.expectEqualStrings("ref", target_field.getString("kind").?);
+    try testing.expectEqualStrings("chat.account", target_field.getString("references").?);
+    const traits_value = encoded.get("traits").?;
+    try testing.expectEqualStrings("wxid", traits_value.get("account").?.getString("id").?);
+    try testing.expectEqualStrings("site", traits_value.get("web_visit").?.getString("url").?);
+}
+
+test "ref, geo and url values reject what the host refuses" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const ref_field = Field.new("target", "关联", .reference).withReferences("chat.account");
+    try validateValue(ref_field, try wire.mapOf(alloc, &.{wire.entry("id", wire.str("a"))}));
+    try testing.expectError(
+        error.InvalidRecord,
+        validateValue(ref_field, try wire.mapOf(alloc, &.{})),
+    );
+    try testing.expectError(
+        error.InvalidRecord,
+        validateValue(ref_field, try wire.mapOf(alloc, &.{wire.entry("Bad", wire.str("a"))})),
+    );
+
+    const geo_field = Field.new("where", "位置", .geo);
+    try validateValue(geo_field, try wire.mapOf(alloc, &.{
+        wire.entry("lat", .{ .float = -90.0 }),
+        wire.entry("lon", .{ .float = 180.0 }),
+    }));
+    try testing.expectError(
+        error.InvalidRecord,
+        validateValue(geo_field, try wire.mapOf(alloc, &.{
+            wire.entry("lat", .{ .float = 91.0 }),
+            wire.entry("lon", .{ .float = 0.0 }),
+        })),
+    );
+
+    const url_field = Field.new("site", "网址", .url);
+    try validateValue(url_field, wire.str("file:///etc/passwd"));
+    try testing.expectError(error.InvalidRecord, validateValue(url_field, wire.str("example.com")));
+
+    // A ref must name the type it references; only a ref may.
+    try testing.expectError(
+        error.InvalidSchema,
+        RecordSchema.new("test.a", "A", &.{Field.new("target", "目标", .reference)}).validate(),
+    );
+    try testing.expectError(
+        error.InvalidSchema,
+        RecordSchema.new("test.a", "A", &.{
+            Field.new("target", "目标", .text).withReferences("test.b"),
+        }).validate(),
+    );
+    // A trait needs its required role and fields of the right kind.
+    try testing.expectError(
+        error.InvalidSchema,
+        RecordSchema.new("test.a", "A", &.{
+            Field.new("name", "名称", .text),
+        }).withTraits(&.{.{ .name = "account", .roles = &.{
+            .{ .role = "name", .field = "name" },
+        } }}).validate(),
+    );
+    try testing.expectError(
+        error.InvalidSchema,
+        RecordSchema.new("test.a", "A", &.{
+            Field.new("site", "网址", .text),
+        }).withTraits(&.{.{ .name = "web_visit", .roles = &.{
+            .{ .role = "url", .field = "site" },
+        } }}).validate(),
+    );
+}
+
+test "schema hash matches the Rust SDK for every field kind and trait" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const fields = [_]Field{
+        Field.new("wxid", "账号", .text).asKey(),
+        Field.new("nickname", "昵称", .text),
+        Field.new("site", "网址", .url),
+        Field.new("where", "位置", .geo),
+        Field.new("target", "关联", .reference).withReferences("chat.account"),
+        Field.new("seen", "时间", .timestamp),
+        Field.new("photo", "照片", .file),
+        Field.new("raw", "原始", .json).asHidden(),
+    };
+    const schema = RecordSchema.new("chat.account", "账号", &fields)
+        .withTitle("{wxid}")
+        .withMedia(MediaLayout.new("photo"))
+        .withTraits(&.{.{ .name = "account", .roles = &.{
+        .{ .role = "id", .field = "wxid" },
+        .{ .role = "name", .field = "nickname" },
+    } }});
+    try schema.validate();
+    // schema_hash from lovelycarve-plugin 0.4.0 at 819bb4b.
+    try testing.expectEqualStrings("fnv1a64:958b999a5cb65caa", try schemaHash(alloc, &.{schema}));
+}
 test "schema hash is stable across registration order" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

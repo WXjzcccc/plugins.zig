@@ -15,7 +15,8 @@ const host = @import("host.zig");
 const protocol = @import("protocol.zig");
 const record = @import("record.zig");
 const sdk = @import("error.zig");
-const text = @import("text.zig");
+const services = @import("services.zig");
+const text_mod = @import("text.zig");
 const value = @import("value.zig");
 const wire = @import("wire.zig");
 
@@ -94,6 +95,47 @@ pub const FileRef = struct {
         return self.source().at(offset, length);
     }
 
+    /// The file as the value of a record's `file` field: its volume, path,
+    /// node and MIME type. `null` when the host could not place the file in a
+    /// volume.
+    pub fn location(self: FileRef) ?record.FileLocation {
+        const volume = self.info.root orelse return null;
+        const volume_path = self.info.root_path orelse return null;
+        return .{
+            .root = volume,
+            .path = volume_path,
+            .mime = self.info.mime,
+            .node = self.info.node_id,
+        };
+    }
+
+    /// Opens this file as a SQLite database.
+    pub fn sqlite(self: FileRef) sdk.Error!services.Sqlite {
+        return (try services.fileSqlite(self.ctx, self.id())) orelse
+            sdk.failfmt("NOT_FOUND", "{s} is not a database", .{self.name()});
+    }
+
+    pub fn sqliteWithKey(self: FileRef, key: ?services.SqliteKey) sdk.Error!services.Sqlite {
+        return (try services.fileSqliteWithKey(self.ctx, self.id(), key)) orelse
+            sdk.failfmt("NOT_FOUND", "{s} is not a database", .{self.name()});
+    }
+
+    /// Decodes this file as text; `encoding` overrides the detected one.
+    pub fn text(self: FileRef, encoding: ?[]const u8) sdk.Error!services.TextReader {
+        return (try services.fileText(self.ctx, self.id(), encoding)) orelse
+            sdk.failfmt("NOT_FOUND", "{s} is not text", .{self.name()});
+    }
+
+    pub fn plist(self: FileRef) sdk.Error!services.Plist {
+        return (try services.filePlist(self.ctx, self.id())) orelse
+            sdk.failfmt("NOT_FOUND", "{s} is not a property list", .{self.name()});
+    }
+
+    pub fn registry(self: FileRef) sdk.Error!services.Registry {
+        return (try services.fileRegistry(self.ctx, self.id())) orelse
+            sdk.failfmt("NOT_FOUND", "{s} is not a registry hive", .{self.name()});
+    }
+
     /// Reads up to `length` bytes at `offset`, clamped at the end of the file
     /// and paged through `file.read` in [`protocol.MAX_READ`] chunks.
     pub fn readAt(self: FileRef, offset: u64, length: usize) sdk.Error![]u8 {
@@ -150,13 +192,13 @@ pub const FileRef = struct {
     pub fn readText(self: FileRef, cap: u64) sdk.Error![]const u8 {
         const length = @min(self.info.size, cap);
         const bytes = try self.readAt(0, std.math.cast(usize, length) orelse std.math.maxInt(usize));
-        return text.decodeLossy(self.ctx.arena, bytes);
+        return text_mod.decodeLossy(self.ctx.arena, bytes);
     }
 
     /// [`FileRef.readText`] split into lines (Python `splitlines` semantics).
     pub fn readLines(self: FileRef, cap: u64) sdk.Error![]const []const u8 {
         const body = try self.readText(cap);
-        return text.splitLines(self.ctx.arena, body);
+        return text_mod.splitLines(self.ctx.arena, body);
     }
 
     /// Several ranges in one host call. The host accepts at most

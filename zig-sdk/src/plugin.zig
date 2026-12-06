@@ -42,6 +42,7 @@ pub const Analyzer = struct {
     emits: []const []const u8 = &.{},
     provides: []const []const u8 = &.{},
     requires: []const []const u8 = &.{},
+    reads: []const descriptor_mod.ReadDescriptor = &.{},
     inputs: []const []const u8 = &.{},
     extensions: []const []const u8 = &.{},
     mime_types: []const []const u8 = &.{},
@@ -95,6 +96,13 @@ pub const Analyzer = struct {
         return copy;
     }
 
+    /// Declares the records of other analyzers this one reads.
+    pub fn withReads(self: Analyzer, reads: []const descriptor_mod.ReadDescriptor) Analyzer {
+        var copy = self;
+        copy.reads = reads;
+        return copy;
+    }
+
     pub fn withInputs(self: Analyzer, patterns: []const []const u8) Analyzer {
         var copy = self;
         copy.inputs = patterns;
@@ -141,6 +149,7 @@ pub const Analyzer = struct {
             .emits = self.emits,
             .provides = self.provides,
             .requires = self.requires,
+            .reads = self.reads,
             .inputs = self.inputs,
             .extensions = self.extensions,
             .mime_types = self.mime_types,
@@ -344,7 +353,7 @@ pub const Plugin = struct {
             .description = self.description,
             .publisher = self.publisher,
             .license = self.license,
-            .requires = self.requires,
+            .requires = try mergedRequires(self, alloc),
             .memory = self.memory,
             .permissions = self.permissions,
             .icon = self.icon,
@@ -354,6 +363,42 @@ pub const Plugin = struct {
         };
     }
 };
+
+/// The declared requirements plus the packages the analyzers' reads name as
+/// providers, each once; requirements of one package from several reads are
+/// joined (`>=1.2, <2`).
+fn mergedRequires(self: *const Plugin, alloc: std.mem.Allocator) sdk.Error!descriptor_mod.Requires {
+    var plugins: std.ArrayList(descriptor_mod.PluginRequirement) = .empty;
+    for (self.requires.plugins) |requirement| {
+        try plugins.append(alloc, .{ .id = requirement.id, .version = requirement.version });
+    }
+    for (self.analyzers) |entry| {
+        for (entry.reads) |read| {
+            const provider = read.provided_by orelse continue;
+            if (std.mem.eql(u8, provider.id, self.id)) continue;
+            var found = false;
+            for (plugins.items) |*known| {
+                if (!std.mem.eql(u8, known.id, provider.id)) continue;
+                found = true;
+                if (!std.mem.eql(u8, known.version, provider.version)) {
+                    known.version = std.fmt.allocPrint(alloc, "{s}, {s}", .{
+                        known.version,
+                        provider.version,
+                    }) catch return error.OutOfMemory;
+                }
+                break;
+            }
+            if (!found) {
+                try plugins.append(alloc, .{ .id = provider.id, .version = provider.version });
+            }
+        }
+    }
+    return .{
+        .host = self.requires.host,
+        .plugins = try plugins.toOwnedSlice(alloc),
+        .services = self.requires.services,
+    };
+}
 
 fn findRecord(records: []const schema.RecordSchema, record_type: []const u8) ?schema.RecordSchema {
     for (records) |entry| {

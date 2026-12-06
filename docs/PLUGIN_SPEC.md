@@ -3,8 +3,14 @@
 协议机制、宿主行为与 LPP 帧格式见[《LovelyCarve 插件协议》](PLUGIN_PROTOCOL.md)：本仓库使用 LPP 3、描述格式 3（SDK 0.4）。
 本规范约束**本仓库**写插件的方式：目录与分类、记录的来源、版本、构建与质量要求。
 新建或修改插件前先读完本文；协议文档管"宿主允许什么"，本文管"仓库要求什么"。
+当前对标的上游 Rust SDK 提交、已覆盖范围与已知差距见[《对标的上游 Rust SDK》](UPSTREAM.md)。
 
-当前 Zig SDK 实现协议的核心路径：格式 3 描述与哈希、`plugin.hello`、TargetInfo/ViewInfo、记录流、视图与文件句柄、`run.blob` 与 `blob` 字段、`MediaLayout` 媒体展示（apkanalyzer 的应用图标用它展示）。协议中的宿主服务（SQLite / 文本 / plist / 注册表）、`records.read`、`ref` / `geo` / `url` 字段、特征、声明式插件包与插件市场索引尚未接入；新增插件若需要，先扩展 SDK 并补充端到端测试。
+当前 Zig SDK 已对齐 Rust SDK 的插件运行时：格式 3 描述与哈希、`plugin.hello`、
+TargetInfo/ViewInfo、记录流、视图与文件句柄（含 `view.file` 与 `file` 字段）、
+`run.blob` 与 `blob` 字段、媒体展示、`VALUE_UNFIT`、全部字段类型（含 `ref` / `geo` / `url`）、
+语义特征、四种宿主服务（`lc.services`）和 `records.read`（`lc.reads`）。
+声明式插件包的共享执行器、宿主加载器与插件市场索引由 Rust 宿主/工具提供，
+不在 Zig 插件库内；详见[《对标的上游 Rust SDK》](UPSTREAM.md)。
 
 ## 一、目录与分类
 

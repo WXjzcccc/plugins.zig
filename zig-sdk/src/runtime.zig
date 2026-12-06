@@ -240,7 +240,13 @@ pub const Instance = struct {
             "analyzer {s} is not registered",
             .{start.analyzer},
         );
-        var run = try run_mod.Run.init(ctx, start, self.records);
+        var run = try run_mod.Run.initWithDeclaration(
+            ctx,
+            start,
+            self.records,
+            analyzer.reads,
+            self.plugin.requires.services,
+        );
         try analyzer.call(&run);
         const finish = try run.finish();
         return wire.mapOf(ctx.arena, &.{

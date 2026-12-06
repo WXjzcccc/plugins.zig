@@ -12,9 +12,12 @@ const json = @import("json.zig");
 const sdk = @import("error.zig");
 const schema = @import("schema.zig");
 const protocol = @import("protocol.zig");
+const icon = @import("icon.zig");
+const time_mod = @import("time.zig");
 
 pub const FORMAT: u16 = 3;
 pub const SDK_VERSION = "0.4.0";
+pub const TimeConversion = time_mod.TimeConversion;
 
 pub const PluginRequirement = struct {
     id: []const u8,
@@ -28,6 +31,104 @@ pub const Requires = struct {
 
     pub fn empty(self: Requires) bool {
         return self.host == null and self.plugins.len == 0 and self.services.len == 0;
+    }
+};
+
+/// A field a read uses: its id (or trait role) and the kind the producer
+/// must store.
+pub const ReadField = struct {
+    id: []const u8,
+    kind: schema.FieldKind,
+};
+
+/// Where a read looks: the run's target and the targets it was found on, or
+/// every target of the evidence.
+pub const ReadScope = enum {
+    target,
+    evidence,
+};
+
+/// One record type (or trait) an analyzer reads.
+pub const ReadDescriptor = struct {
+    /// The record type (`wechat.key`) or `@` and a trait (`@account`).
+    source: []const u8,
+    fields: []const ReadField = &.{},
+    optional: bool = false,
+    scope: ReadScope = .target,
+    provided_by: ?PluginRequirement = null,
+};
+
+/// How one field of a declarative engine takes its value.
+pub const FieldRule = struct {
+    /// The query column, the group or the key; the field's id when empty.
+    from: []const u8 = "",
+    /// Reads a number as a time (timestamp fields only).
+    convert: ?time_mod.TimeConversion = null,
+    /// Collapses runs of whitespace into one space and trims the ends.
+    collapse: bool = false,
+    /// Keeps at most this many characters, the last one an ellipsis.
+    max: ?u32 = null,
+    /// The text that stands for a missing or blank value.
+    default: ?[]const u8 = null,
+};
+
+/// One field id and the rule that fills it.
+pub const Rule = struct { id: []const u8, rule: FieldRule };
+
+/// `sqlite`: one query per input database.
+pub const SqliteRule = struct {
+    query: []const u8,
+    fields: []const Rule = &.{},
+};
+
+/// Where a `lines` record says it was read.
+pub const LineSource = enum {
+    line,
+    file,
+};
+
+/// `lines`: one record per matching line.
+pub const LinesRule = struct {
+    pattern: []const u8,
+    skip: ?[]const u8 = null,
+    encoding: ?[]const u8 = null,
+    source: LineSource = .line,
+    fields: []const Rule = &.{},
+};
+
+/// The layout a `keyvalue` rule reads.
+pub const KeyValueFormat = enum {
+    keyvalue,
+    ini,
+};
+
+/// `keyvalue`: keys of `key=value` or ini text.
+pub const KeyValueRule = struct {
+    format: KeyValueFormat = .keyvalue,
+    separator: ?[]const u8 = null,
+    encoding: ?[]const u8 = null,
+    fields: []const Rule = &.{},
+};
+
+/// An analyzer's declarative engine.
+pub const Engine = union(enum) {
+    sqlite: *const SqliteRule,
+    lines: *const LinesRule,
+    keyvalue: *const KeyValueRule,
+
+    pub fn name(self: Engine) []const u8 {
+        return switch (self) {
+            .sqlite => "sqlite",
+            .lines => "lines",
+            .keyvalue => "keyvalue",
+        };
+    }
+
+    pub fn service(self: Engine) []const u8 {
+        return switch (self) {
+            .sqlite => "sqlite@1",
+            .lines, .keyvalue => "text@1",
+        };
     }
 };
 
@@ -69,12 +170,26 @@ pub const Analyzer = struct {
     emits: []const []const u8 = &.{},
     provides: []const []const u8 = &.{},
     requires: []const []const u8 = &.{},
+    reads: []const ReadDescriptor = &.{},
     inputs: []const []const u8 = &.{},
     extensions: []const []const u8 = &.{},
     mime_types: []const []const u8 = &.{},
     internal: bool = false,
     single_instance: bool = true,
     options: []const AnalyzerOption = &.{},
+    /// Declarative packages: the engine rule the shared executor applies to
+    /// the inputs; at most one of the three.
+    sqlite: ?SqliteRule = null,
+    lines: ?LinesRule = null,
+    keyvalue: ?KeyValueRule = null,
+
+    /// The analyzer's engine; null for an analyzer of a library.
+    pub fn engine(self: *const Analyzer) ?Engine {
+        if (self.sqlite) |*rule| return .{ .sqlite = rule };
+        if (self.lines) |*rule| return .{ .lines = rule };
+        if (self.keyvalue) |*rule| return .{ .keyvalue = rule };
+        return null;
+    }
 };
 
 pub const Detector = struct {
@@ -120,7 +235,7 @@ pub fn toValue(alloc: std.mem.Allocator, descriptor: Descriptor) sdk.Error!wire.
         for (descriptor.permissions, permissions) |permission, *slot| slot.* = wire.str(permission);
         try entries.append(alloc, wire.entry("permissions", try arrayOf(alloc, permissions)));
     }
-    try entries.append(alloc, wire.entry("icon", wire.str(descriptor.icon)));
+    try entries.append(alloc, wire.entry("icon", wire.str(try icon.canonical(alloc, descriptor.icon))));
 
     const analyzers = try alloc.alloc(wire.Value, descriptor.analyzers.len);
     for (descriptor.analyzers, analyzers) |analyzer, *slot| slot.* = try analyzerValue(alloc, analyzer);
@@ -223,15 +338,21 @@ fn analyzerValue(alloc: std.mem.Allocator, analyzer: Analyzer) sdk.Error!wire.Va
     try entries.append(alloc, wire.entry("id", wire.str(analyzer.id)));
     try entries.append(alloc, wire.entry("label", wire.str(analyzer.label)));
     try entries.append(alloc, wire.entry("target", wire.str(analyzer.target)));
-    if (!std.mem.eql(u8, analyzer.category, "analysis")) {
-        try entries.append(alloc, wire.entry("category", wire.str(analyzer.category)));
-    }
+    // `category` is always serialized, even for the default "analysis".
+    try entries.append(alloc, wire.entry("category", wire.str(analyzer.category)));
     if (!std.mem.eql(u8, analyzer.trigger, "manual")) {
         try entries.append(alloc, wire.entry("trigger", wire.str(analyzer.trigger)));
     }
-    try entries.append(alloc, wire.entry("emits", try strings(alloc, analyzer.emits)));
+    if (analyzer.emits.len != 0) {
+        try entries.append(alloc, wire.entry("emits", try strings(alloc, analyzer.emits)));
+    }
     if (analyzer.provides.len != 0) try entries.append(alloc, wire.entry("provides", try strings(alloc, analyzer.provides)));
     if (analyzer.requires.len != 0) try entries.append(alloc, wire.entry("requires", try strings(alloc, analyzer.requires)));
+    if (analyzer.reads.len != 0) {
+        const values = try alloc.alloc(wire.Value, analyzer.reads.len);
+        for (analyzer.reads, values) |read, *slot| slot.* = try readValue(alloc, read);
+        try entries.append(alloc, wire.entry("reads", try arrayOf(alloc, values)));
+    }
     if (analyzer.inputs.len != 0) try entries.append(alloc, wire.entry("inputs", try strings(alloc, analyzer.inputs)));
     if (analyzer.extensions.len != 0) try entries.append(alloc, wire.entry("extensions", try strings(alloc, analyzer.extensions)));
     if (analyzer.mime_types.len != 0) try entries.append(alloc, wire.entry("mime_types", try strings(alloc, analyzer.mime_types)));
@@ -242,6 +363,68 @@ fn analyzerValue(alloc: std.mem.Allocator, analyzer: Analyzer) sdk.Error!wire.Va
         for (analyzer.options, values) |option, *slot| slot.* = try optionValue(alloc, option);
         try entries.append(alloc, wire.entry("options", try arrayOf(alloc, values)));
     }
+    if (analyzer.sqlite) |rule| {
+        try entries.append(alloc, wire.entry("sqlite", try sqliteRuleValue(alloc, rule)));
+    }
+    if (analyzer.lines) |rule| {
+        try entries.append(alloc, wire.entry("lines", try linesRuleValue(alloc, rule)));
+    }
+    if (analyzer.keyvalue) |rule| {
+        try entries.append(alloc, wire.entry("keyvalue", try keyValueRuleValue(alloc, rule)));
+    }
+    return mapOf(alloc, entries.items);
+}
+
+fn sqliteRuleValue(alloc: std.mem.Allocator, rule: SqliteRule) sdk.Error!wire.Value {
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    try entries.append(alloc, wire.entry("query", wire.str(rule.query)));
+    if (rule.fields.len != 0) try entries.append(alloc, wire.entry("fields", try fieldRulesValue(alloc, rule.fields)));
+    return mapOf(alloc, entries.items);
+}
+
+fn fieldRulesValue(alloc: std.mem.Allocator, rules: []const Rule) sdk.Error!wire.Value {
+    // The Rust descriptor stores fields in a BTreeMap: sort by id.
+    const sorted = try alloc.dupe(Rule, rules);
+    std.mem.sort(Rule, sorted, {}, struct {
+        fn lessThan(_: void, left: Rule, right: Rule) bool {
+            return std.mem.order(u8, left.id, right.id) == .lt;
+        }
+    }.lessThan);
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    for (sorted) |rule| {
+        try entries.append(alloc, wire.entry(rule.id, try fieldRuleValue(alloc, rule.rule)));
+    }
+    return mapOf(alloc, entries.items);
+}
+
+fn fieldRuleValue(alloc: std.mem.Allocator, rule: FieldRule) sdk.Error!wire.Value {
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    if (rule.from.len != 0) try entries.append(alloc, wire.entry("from", wire.str(rule.from)));
+    if (rule.convert) |conversion| {
+        try entries.append(alloc, wire.entry("convert", wire.str(@tagName(conversion))));
+    }
+    if (rule.collapse) try entries.append(alloc, wire.entry("collapse", .{ .boolean = true }));
+    if (rule.max) |max| try entries.append(alloc, wire.entry("max", wire.uint(max)));
+    if (rule.default) |default| try entries.append(alloc, wire.entry("default", wire.str(default)));
+    return mapOf(alloc, entries.items);
+}
+
+fn linesRuleValue(alloc: std.mem.Allocator, rule: LinesRule) sdk.Error!wire.Value {
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    try entries.append(alloc, wire.entry("pattern", wire.str(rule.pattern)));
+    if (rule.skip) |skip| try entries.append(alloc, wire.entry("skip", wire.str(skip)));
+    if (rule.encoding) |encoding| try entries.append(alloc, wire.entry("encoding", wire.str(encoding)));
+    if (rule.source == .file) try entries.append(alloc, wire.entry("source", wire.str("file")));
+    if (rule.fields.len != 0) try entries.append(alloc, wire.entry("fields", try fieldRulesValue(alloc, rule.fields)));
+    return mapOf(alloc, entries.items);
+}
+
+fn keyValueRuleValue(alloc: std.mem.Allocator, rule: KeyValueRule) sdk.Error!wire.Value {
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    if (rule.format == .ini) try entries.append(alloc, wire.entry("format", wire.str("ini")));
+    if (rule.separator) |separator| try entries.append(alloc, wire.entry("separator", wire.str(separator)));
+    if (rule.encoding) |encoding| try entries.append(alloc, wire.entry("encoding", wire.str(encoding)));
+    if (rule.fields.len != 0) try entries.append(alloc, wire.entry("fields", try fieldRulesValue(alloc, rule.fields)));
     return mapOf(alloc, entries.items);
 }
 
@@ -259,6 +442,28 @@ fn optionValue(alloc: std.mem.Allocator, option: AnalyzerOption) sdk.Error!wire.
         try entries.append(alloc, wire.entry("choices", try arrayOf(alloc, values)));
     }
     if (option.default_value) |default| try entries.append(alloc, wire.entry("default", default));
+    return mapOf(alloc, entries.items);
+}
+
+fn readValue(alloc: std.mem.Allocator, read: ReadDescriptor) sdk.Error!wire.Value {
+    var entries: std.ArrayList(wire.Entry) = .empty;
+    try entries.append(alloc, wire.entry("type", wire.str(read.source)));
+    const fields = try alloc.alloc(wire.Value, read.fields.len);
+    for (read.fields, fields) |field, *slot| {
+        slot.* = try mapOf(alloc, &.{
+            wire.entry("id", wire.str(field.id)),
+            wire.entry("kind", wire.str(field.kind.as_str())),
+        });
+    }
+    try entries.append(alloc, wire.entry("fields", try arrayOf(alloc, fields)));
+    if (read.optional) try entries.append(alloc, wire.entry("optional", .{ .boolean = true }));
+    if (read.scope == .evidence) try entries.append(alloc, wire.entry("scope", wire.str("evidence")));
+    if (read.provided_by) |provider| {
+        try entries.append(alloc, wire.entry("provided_by", try mapOf(alloc, &.{
+            wire.entry("id", wire.str(provider.id)),
+            wire.entry("version", wire.str(provider.version)),
+        })));
+    }
     return mapOf(alloc, entries.items);
 }
 
@@ -301,6 +506,55 @@ fn codecFault(err: wire.Error) sdk.Error {
 
 const testing = std.testing;
 
+test "descriptor hash matches the Rust SDK with reads" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const fields = [_]schema.Field{
+        schema.Field.new("wxid", "账号", .text).asKey(),
+        schema.Field.new("nickname", "昵称", .text),
+        schema.Field.new("site", "网址", .url),
+        schema.Field.new("where", "位置", .geo),
+        schema.Field.new("target", "关联", .reference).withReferences("chat.account"),
+        schema.Field.new("seen", "时间", .timestamp),
+        schema.Field.new("photo", "照片", .file),
+        schema.Field.new("raw", "原始", .json).asHidden(),
+    };
+    const record = schema.RecordSchema.new("chat.account", "账号", &fields)
+        .withTitle("{wxid}")
+        .withMedia(schema.MediaLayout.new("photo"))
+        .withTraits(&.{.{ .name = "account", .roles = &.{
+        .{ .role = "id", .field = "wxid" },
+        .{ .role = "name", .field = "nickname" },
+    } }});
+    const descriptor = Descriptor{
+        .id = "org.example.demo",
+        .name = "演示",
+        .version = "1.0.0",
+        .icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect width=\"24\" height=\"24\"/></svg>",
+        .analyzers = &.{.{
+            .id = "read",
+            .label = "读取",
+            .target = "app.chat",
+            .emits = &.{"chat.account"},
+            .reads = &.{.{
+                .source = "chat.key",
+                .fields = &.{
+                    .{ .id = "wxid", .kind = .text },
+                    .{ .id = "uin", .kind = .int },
+                },
+                .optional = true,
+                .scope = .evidence,
+                .provided_by = .{ .id = "org.example.keys", .version = ">=1.2" },
+            }},
+        }},
+        .records = &.{record},
+    };
+    // Descriptor::compute_hash for the same descriptor at 819bb4b, memory
+    // Some("2GiB").
+    try testing.expectEqualStrings("fnv1a64:452bf5e6a8541292", try hash(alloc, descriptor));
+}
 test "descriptor hash is stable and excludes library and hash" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

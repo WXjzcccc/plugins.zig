@@ -5,17 +5,24 @@
 
 - 目标 Zig 版本：**0.17.0**（见 `build.zig.zon` 的 `minimum_zig_version`）
 - 协议：**LPP v3**（`PROTOCOL_VERSION = 3`），C ABI v1（导出符号 `lovelycarve_plugin_v1`）
+- 对标的上游 Rust SDK：`819bb4b95e38a2451b7845f1a2bd07e6d6494366`（0.4.0，见
+  [`docs/UPSTREAM.md`](../docs/UPSTREAM.md)；升级时在同一张表里记录新提交）
 - 对外只暴露一个模块：`lovelycarve`
 
 0.2.0 是不兼容升级：0.1.0 的 `Evidence` / `AnalysisResult` 接口已删除，分析器改为在
 `run.start` 里通过 `Run` 输出**带记录结构校验的类型化记录**，并可用 `View` / `FileRef`
 按运行的只读视图读取检材。宿主只加载描述格式 3（SDK 0.4）插件包。
 
-当前实现覆盖协议的核心路径：描述格式 3 与哈希、`plugin.hello`、TargetInfo/ViewInfo、
-记录流、视图与文件句柄、`run.blob` 与 `blob` 字段、媒体展示（`MediaLayout`）。宿主服务、
-`records.read`、`ref` / `geo` / `url` 字段、特征、声明式插件包及插件市场索引尚未实现；
-需要这些能力的插件应先扩展 SDK。
-
+当前实现覆盖 Rust SDK 面向插件运行时的全部能力：描述格式 3 与哈希、
+`plugin.hello`、TargetInfo/ViewInfo、记录流、视图与文件句柄（`view.file` 与
+`file` 字段）、`run.blob` 与 `blob` 字段、媒体展示（`MediaLayout`）、
+值超出字段范围时的截断/留空与 `VALUE_UNFIT` 告警、时间换算
+（`lc.time.TimeConversion`）、属性列表解析与 `NSKeyedArchiver` 还原
+（`lc.plist`）、四种宿主服务（`lc.services`：SQLite、文本、plist、注册表）、
+`records.read` 类型化读取（`lc.reads`）、`ref` / `geo` / `url` 字段以及
+语义特征（`withTraits`）。声明式插件包的**执行器**、宿主侧加载器与插件市场
+索引不在 Zig 插件 SDK 内（它们由 Rust 宿主/工具提供）；Rust 侧 iOS 插件也不属于
+本仓库。完整清单见 [`docs/UPSTREAM.md`](../docs/UPSTREAM.md)。
 ---
 
 ## 一、最小插件
@@ -157,15 +164,19 @@ comptime {
 | `lc.value` | 载荷辅助：取字段、可选值、`Range`、字节回复校验 |
 | `lc.errorcodes` | LPP 错误码与承载错误消息的 fault 槽（`Error` / `Fault`） |
 | `lc.text` | `splitLines` / `decodeLossy`（与 Rust 的 `str::splitlines`、`String::from_utf8_lossy` 对齐） |
-| `lc.protocol` | LPP v3 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` …） |
+| `lc.time` | `TimeConversion`：Unix、WebKit、FILETIME、Apple 绝对时间等 epoch |
+| `lc.plist` | 属性列表解析（XML / 二进制）、`NSKeyedArchiver` 还原（`unarchive`）、`uuidText` |
+| `lc.protocol` | LPP v3 方法名、上限与载荷类型（`RunStart` / `FileInfo` / `ViewInfo` / `NodeInfo` / `NodeAddress` …） |
 | `lc.schema` | 记录结构：`RecordSchema` / `Field` / `FieldKind` / `PropertyLayout` / `MessageLayout` / `MediaLayout` / `schemaHash` |
-| `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`Blob`、`DynamicRecord`、`profile.fact` |
+| `lc.record` | 记录值：`Timestamp`、`Severity`、`SourceRef`、`FileLocation`、`RecordRef`、`Geo`、`Url`、`Blob`、`DynamicRecord`、`profile.fact` |
+| `lc.services` | 宿主服务：`Sqlite` / `SqliteRow`、`TextReader`、`Plist`、`Registry`，由 `View` / `FileRef` 打开 |
+| `lc.reads` | `Reads` / `BlobInfo` 与类型化的 `records.read` 迭代器 |
 | `lc.glob` | 输入路径模式与 `view.find` 的 glob 校验 |
 | `lc.host` | `Context`（取消、日志、`callHost`）、`HostConnection`、`LogLevel` |
 | `lc.source` | 旧版只读镜像源 `Source`；协议 3 已移除 `source.*`，仅保留待清理代码 |
 | `lc.filesystem` | 旧版 `FileSystemParser` / `Volume`；协议 3 已移除 `fs.*`，不再进入描述 |
 | `lc.file` | 单个逻辑文件 `FileRef`（`readAt` / `readAll` / `readText` / `readLines` / `readv` / `materialize`） |
-| `lc.view` | 按运行的只读视图 `View`（`stat` / `list` / `open` / `find` / `readText`） |
+| `lc.view` | 按运行的只读视图 `View`（`stat` / `list` / `open` / `file` / `find` / `readText`） |
 | `lc.run` | `Run`（记录流、进度、告警、画像事实）、`Emit`、`Options`、`Profile` |
 | `lc.plugin_mod` | `Plugin`（身份 + 记录结构 + 分析器注册 + `plugin.hello`） |
 | `lc.runtime` | C ABI 入口、方法分发、取消（`entry` / `exportPlugin`） |
@@ -202,6 +213,8 @@ pub const plugin = lc.Plugin{
 `timestamp`、`size`、`duration`、`path`、`hash`、`ip`、`enum`（Zig 里叫 `.enumeration`）、
 `list`、`json`、`file`、`blob`。`file` 的值是 `{ root, path, offset?, length?, mime?, node? }`，
 `blob` 的值是 `{ blob, mime }`（[`lc.Blob`](src/record.zig)），两种都可作为 `withMedia` 的字段。
+`View.file(path)` 返回 `lc.FileLocation`（`root` / `path` / `node` …），用于给记录填 `file` 字段；
+它只做 `view.stat`，不打开文件，因此不计入这次运行读过的文件。
 
 ```zig
 pub const LOGIN_SCHEMA = lc.RecordSchema.new("linux.login", "登录记录", &.{
@@ -640,7 +653,13 @@ Zig 版按同样的协议和宿主方法实现，接口按 Zig 的习惯做了�
 | `Result<T>` / `Error{code,message}` | `lc.Error` + 线程本地 fault 槽 | Zig 的 error 不能带载荷 |
 | `Plugin::new(id).name(...).analyzer(Analyzer::new(...))` | `lc.Plugin{ .id, .name, .version, .icon, .records, .analyzers }` | 能力由字段推导；分析器用 builder 声明目标与输入，`icon` 与每条记录类型的 `withIcon` 都是必填 |
 | `export_plugin!` 宏 | `comptime { lc.exportPlugin(@This()); }` | 导出同一个符号 |
-| `Timestamp`（`String`） | `Timestamp`（`[40]u8`，无分配器） | `asStr()` 取字符串 |
+| `Timestamp`（`String`） | `Timestamp`（`[40]u8`，无分配器） | `asStr()` 取字符串，`secondsUntil` 同样要求两侧时区状态一致 |
+| `TimeConversion` | `lc.time.TimeConversion` | `read(.{ .integer = n })` / `read(.{ .float = f })`，同样的 epoch 与 "never" 规则 |
+| `plist::parse` / `plist::unarchive` | `lc.plist.parse` / `unarchive` | 没有 feature 开关，XML 与二进制属性列表总是可用 |
+| `Sqlite` / `TextReader` / `Plist` / `Registry` | `lc.services` | `View` / `FileRef` 上的 `sqlite` / `text` / `plist` / `registry`；`SqliteRow.read(T, name)` 用 Zig 类型替代 `FromSqlValue` |
+| `Reads::of::<T>()` | `lc.reads.Reads.of(T, source)` | 结构体字段名即记录字段/特征角色，类型推断字段类型 |
+| `RecordRef` / `Geo` / `Url` | `lc.RecordRef` / `lc.Geo` / `lc.Url` | `ref` / `geo` / `url` 字段的值 |
+| `RecordSchema::implements` | `withTraits(&.{...})` | 语义特征的角色映射；`message` 仍由 `messages(...)` 声明 |
 | `view.read_text` 返回 `Option<String>` | `readText` 返回 `Error!?[]const u8` | 不存在时是 `null` |
 | `find(patterns)` 返回 `Vec<String>` | `find(patterns)` 返回 `[]const []const u8` | 超过 4096 条是 `RESOURCE_LIMIT` |
 | `loader` feature（宿主侧加载） | 无 | 宿主是 Rust，Zig 侧不需要 |

@@ -74,6 +74,27 @@ pub fn validate(svg: []const u8) ValidateError!void {
     if (diagnose(svg) != null) return error.InvalidIcon;
 }
 
+/// The icon with `\n` line breaks, as an XML parser reads it anyway.
+///
+/// A Windows checkout with `core.autocrlf` compiles icons in with CRLF line
+/// endings. Storing LF makes the descriptor hash and the schema hash of a
+/// record type the same as on Linux or macOS, so one record type registers one
+/// schema. Returns `svg` itself when it already uses LF.
+pub fn canonical(alloc: std.mem.Allocator, svg: []const u8) error{OutOfMemory}![]const u8 {
+    if (std.mem.indexOfScalar(u8, svg, '\r') == null) return svg;
+    var out: std.ArrayList(u8) = .empty;
+    var index: usize = 0;
+    while (index < svg.len) : (index += 1) {
+        if (svg[index] != '\r') {
+            try out.append(alloc, svg[index]);
+            continue;
+        }
+        try out.append(alloc, '\n');
+        if (index + 1 < svg.len and svg[index + 1] == '\n') index += 1;
+    }
+    return out.toOwnedSlice(alloc);
+}
+
 /// Why `svg` is not an icon, or `null` when it is one.
 pub fn diagnose(svg: []const u8) ?Problem {
     var checker = Checker{ .svg = svg };
@@ -349,6 +370,20 @@ test "plain drawings with local references are icons" {
         "<g clip-path=\"url(#c)\"><rect width=\"24\" height=\"24\" fill=\"url('#g')\"/>" ++
         "<use href=\"#c\"/><text x=\"6\" y=\"18\" fill=\"#fff\">12 &amp; 3</text></g>" ++
         ICON_CLOSE);
+}
+
+test "canonical icons store LF line breaks" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const crlf = ICON_OPEN ++ "\r\n<rect width=\"24\" height=\"24\"/>\r\n" ++ ICON_CLOSE;
+    const normalized = try canonical(alloc, crlf);
+    try testing.expect(std.mem.indexOfScalar(u8, normalized, '\r') == null);
+    try testing.expect(std.mem.indexOf(u8, normalized, "\n<rect") != null);
+
+    const lf = ICON_OPEN ++ "\n<rect width=\"24\" height=\"24\"/>\n" ++ ICON_CLOSE;
+    try testing.expectEqualStrings(lf, try canonical(alloc, lf));
 }
 
 test "refused documents name their problem" {

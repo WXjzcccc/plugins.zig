@@ -26,9 +26,11 @@
 
 const std = @import("std");
 
+const descriptor = @import("descriptor.zig");
 const file_mod = @import("file.zig");
 const host = @import("host.zig");
 const protocol = @import("protocol.zig");
+const reads_mod = @import("reads.zig");
 const record_mod = @import("record.zig");
 const schema = @import("schema.zig");
 const sdk = @import("error.zig");
@@ -152,6 +154,12 @@ const Buffered = struct {
     encoded: []u8,
 };
 
+/// Values of one field that did not fit it, for the run's VALUE_UNFIT warning.
+const Unfit = struct {
+    count: u64,
+    problem: []const u8,
+};
+
 /// The mutable part of a run: the emit buffer, the counters and the summary.
 ///
 /// It sits behind a lock because a run is handed to the analyzer as a
@@ -165,6 +173,9 @@ const Shared = struct {
     buffered_bytes: usize = 0,
     /// Records emitted so far (buffered and sent).
     emitted: u64 = 0,
+    /// Values that did not fit their field: how many, and what was wrong with
+    /// the first. Keyed by `record_type.field`.
+    unfit: std.StringHashMapUnmanaged(Unfit) = .empty,
     summary: ?[]const u8 = null,
 
     fn acquire(self: *Shared) void {
@@ -189,6 +200,10 @@ pub const Run = struct {
     profile: Profile,
     locale: []const u8,
     schemas: []const schema.RecordSchema,
+    /// The read declarations of the analyzer being run.
+    reads: []const descriptor.ReadDescriptor = &.{},
+    /// Host services the plugin requires (`sqlite@1`, ...).
+    services: []const []const u8 = &.{},
     shared: *Shared,
 
     /// Builds the run of one run.start: the view of a system or evidence
@@ -197,6 +212,17 @@ pub const Run = struct {
         ctx: host.Context,
         start: protocol.RunStart,
         schemas: []const schema.RecordSchema,
+    ) sdk.Error!Run {
+        return initWithDeclaration(ctx, start, schemas, &.{}, &.{});
+    }
+
+    /// [init] with the analyzer's read declarations and the plugin's services.
+    pub fn initWithDeclaration(
+        ctx: host.Context,
+        start: protocol.RunStart,
+        schemas: []const schema.RecordSchema,
+        reads: []const descriptor.ReadDescriptor,
+        services: []const []const u8,
     ) sdk.Error!Run {
         const alloc = ctx.arena;
         const view: ?view_mod.View = if (start.view) |info| view_mod.View.init(ctx, info) else null;
@@ -215,6 +241,8 @@ pub const Run = struct {
             .profile = Profile.init(start.profile),
             .locale = start.locale,
             .schemas = schemas,
+            .reads = reads,
+            .services = services,
             .shared = shared,
         };
     }
@@ -230,6 +258,16 @@ pub const Run = struct {
     /// The target of this run: kind, stable id, label, parent and root.
     pub fn targetInfo(self: *const Run) protocol.TargetInfo {
         return self.target;
+    }
+
+    /// `relative` under the target's directory in the view (the view root
+    /// for a system or the evidence): `run.targetPath("History")`.
+    pub fn targetPath(self: *const Run, relative: []const u8) []const u8 {
+        const root = std.mem.trim(u8, self.target.root orelse "", "/");
+        const tail = std.mem.trim(u8, relative, "/");
+        if (root.len == 0) return tail;
+        if (tail.len == 0) return root;
+        return std.fmt.allocPrint(self.ctx.arena, "{s}/{s}", .{ root, tail }) catch root;
     }
 
     /// The system or evidence view; null for a run over files.
@@ -433,21 +471,8 @@ pub const Run = struct {
             "record type {s} is not declared by this analyzer",
             .{record_type},
         );
-        record_schema.validateValues(values) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.InvalidRecord => {
-                const failing = for (record_schema.fields, values) |field, item| {
-                    schema.validateValue(field, item) catch break field.id;
-                } else "values";
-                return sdk.failf(
-                    self.ctx.arena,
-                    "INVALID_RECORD",
-                    "a {s} record does not match its schema at {s}",
-                    .{ record_type, failing },
-                );
-            },
-        };
-        const encoded = try self.encodeRecord(record_type, values, title, severity, sources);
+        const fitted = try self.fitValues(record_schema, values);
+        const encoded = try self.encodeRecord(record_type, fitted, title, severity, sources);
         if (encoded.len > MAX_RECORD_BYTES) {
             return sdk.failf(
                 self.ctx.arena,
@@ -469,6 +494,85 @@ pub const Run = struct {
                 shared.buffered_bytes >= BATCH_BYTES;
         }
         if (full) try self.flush();
+    }
+
+    /// Makes `values` valid for `record_schema` ([schema.fitValue]), counting
+    /// those that were cut or dropped for the run's VALUE_UNFIT warnings.
+    fn fitValues(
+        self: *const Run,
+        record_schema: *const schema.RecordSchema,
+        values: []const wire.Value,
+    ) sdk.Error![]const wire.Value {
+        const alloc = self.ctx.arena;
+        if (values.len != record_schema.fields.len) {
+            return sdk.failf(
+                alloc,
+                "INVALID_RECORD",
+                "a {s} record has {d} values for {d} fields",
+                .{ record_schema.record_type, values.len, record_schema.fields.len },
+            );
+        }
+        const fitted = try alloc.dupe(wire.Value, values);
+        for (record_schema.fields, fitted) |field, *item| {
+            const problem = schema.fitValue(alloc, field, item) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.InvalidRecord => return sdk.failf(
+                    alloc,
+                    "INVALID_RECORD",
+                    "a {s} record does not match its schema at {s}",
+                    .{ record_schema.record_type, field.id },
+                ),
+            };
+            if (problem) |why| self.recordUnfit(record_schema.record_type, field.id, why);
+        }
+        return fitted;
+    }
+
+    /// Counts one value that did not fit its field.
+    fn recordUnfit(
+        self: *const Run,
+        record_type: []const u8,
+        field_id: []const u8,
+        problem: []const u8,
+    ) void {
+        const alloc = self.ctx.arena;
+        const key = std.fmt.allocPrint(alloc, "{s}.{s}", .{ record_type, field_id }) catch return;
+        const shared = self.shared;
+        shared.acquire();
+        defer shared.release();
+        const entry = shared.unfit.getOrPut(alloc, key) catch return;
+        if (!entry.found_existing) {
+            entry.value_ptr.* = .{ .count = 0, .problem = problem };
+        }
+        entry.value_ptr.count += 1;
+    }
+
+    /// The records of a declared read, page by page, from the upstream runs
+    /// pinned when this run started.
+    pub fn read(self: *const Run, comptime T: type, reads: reads_mod.Reads) sdk.Error!reads_mod.Iter(T) {
+        return reads_mod.read(self, T, reads);
+    }
+
+    /// Whether the analyzer declared that it reads `source` (a record type
+    /// or `@trait`).
+    pub fn declaresRead(self: *const Run, source: []const u8) bool {
+        for (self.reads) |declaration| {
+            if (std.mem.eql(u8, declaration.source, source)) return true;
+        }
+        return false;
+    }
+
+    pub fn declaredReads(self: *const Run) []const descriptor.ReadDescriptor {
+        return self.reads;
+    }
+
+    /// Whether the plugin declared that it requires host service `name`
+    /// (`sqlite@1`, ...).
+    pub fn usesService(self: *const Run, name: []const u8) bool {
+        for (self.services) |service| {
+            if (std.mem.eql(u8, service, name)) return true;
+        }
+        return false;
     }
 
     /// The registered schema of record_type, if any.
@@ -547,10 +651,44 @@ pub const Run = struct {
     /// Flushes and returns what run.start answers with.
     pub fn finish(self: *const Run) sdk.Error!protocol.RunFinish {
         try self.flush();
+        try self.warnUnfit();
         const shared = self.shared;
         shared.acquire();
         defer shared.release();
         return .{ .summary = shared.summary };
+    }
+
+    /// One VALUE_UNFIT warning per field, in field-name order.
+    fn warnUnfit(self: *const Run) sdk.Error!void {
+        const Entry = struct { key: []const u8, count: u64, problem: []const u8 };
+        const alloc = self.ctx.arena;
+        var entries: std.ArrayList(Entry) = .empty;
+        {
+            const shared = self.shared;
+            shared.acquire();
+            defer shared.release();
+            var iterator = shared.unfit.iterator();
+            while (iterator.next()) |item| {
+                try entries.append(alloc, .{
+                    .key = item.key_ptr.*,
+                    .count = item.value_ptr.count,
+                    .problem = item.value_ptr.problem,
+                });
+            }
+        }
+        std.mem.sort(Entry, entries.items, {}, struct {
+            fn lessThan(_: void, left: Entry, right: Entry) bool {
+                return std.mem.order(u8, left.key, right.key) == .lt;
+            }
+        }.lessThan);
+        for (entries.items) |entry| {
+            const message = std.fmt.allocPrint(
+                alloc,
+                "{s}：{d} 个值超出字段范围，已截断或留空（{s}）",
+                .{ entry.key, entry.count, entry.problem },
+            ) catch return error.OutOfMemory;
+            try self.warn("VALUE_UNFIT", message);
+        }
     }
 };
 
@@ -578,6 +716,14 @@ pub const Emit = struct {
     /// Adds file as a source.
     pub fn from(self: Emit, file: *const file_mod.FileRef) Emit {
         return self.source(file.source());
+    }
+
+    /// Keeps the sources of an upstream record this one is derived from, so
+    /// it still locates the original file.
+    pub fn fromRecord(self: Emit, comptime T: type, upstream: *const reads_mod.Upstream(T)) Emit {
+        var next = self;
+        for (upstream.sources) |source_ref| next = next.source(source_ref);
+        return next;
     }
 
     /// Adds a source.
@@ -864,6 +1010,133 @@ test "unknown record types and invalid values are refused before buffering" {
     try testing.expectEqual(@as(usize, 0), run.shared.buffered.items.len);
 }
 
+test "values that do not fit are cut and reported once per field" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    var stub = testing_stub.Stub.init(testing.allocator, null, noEvidence);
+    defer stub.deinit();
+    var cancelled = std.atomic.Value(bool).init(false);
+
+    const fields = [_]schema.Field{schema.Field.new("name", "名称", .text)};
+    const schemas = [_]schema.RecordSchema{schema.RecordSchema.new("test.user", "用户", &fields)};
+    const start = protocol.RunStart{
+        .run_id = "run-unfit",
+        .analyzer = "base",
+        .target = .{ .kind = "file" },
+    };
+    const run = try Run.init(testContext(&stub, alloc, &cancelled), start, &schemas);
+
+    var long: [300_000]u8 = @splat('x');
+    try run.emit("test.user", &.{.{ .string = &long }});
+    try run.emit("test.user", &.{.{ .string = &long }});
+    _ = try run.finish();
+
+    try testing.expectEqual(@as(usize, 1), stub.emits.items.len);
+    const values = stub.emits.items[0].records[0].get("values").?.array;
+    try testing.expect(values[0].string.len <= schema.MAX_TEXT_BYTES);
+    try testing.expect(std.mem.endsWith(u8, values[0].string, "…"));
+
+    var found = false;
+    for (stub.warnings.items) |warning| {
+        if (!std.mem.eql(u8, warning.code, "VALUE_UNFIT")) continue;
+        found = true;
+        try testing.expect(std.mem.indexOf(u8, warning.message, "test.user.name") != null);
+        try testing.expect(std.mem.indexOf(u8, warning.message, "2 个值") != null);
+    }
+    try testing.expect(found);
+}
+
+const readPage = struct {
+    fn oom() testing_stub.Reply {
+        return .{ .fault = .{ .code = "RESOURCE_LIMIT", .message = "out of memory" } };
+    }
+
+    fn handle(
+        _: ?*anyopaque,
+        alloc: std.mem.Allocator,
+        method: []const u8,
+        _: wire.Value,
+    ) testing_stub.Reply {
+        if (!std.mem.eql(u8, method, "records.read")) {
+            return .{ .fault = .{ .code = "METHOD_NOT_FOUND", .message = method } };
+        }
+        const source = wire.mapOf(alloc, &.{
+            wire.entry("root", wire.str("part:1")),
+            wire.entry("path", wire.str("data/keys.db")),
+        }) catch return oom();
+        const sources = wire.arrayOf(alloc, &.{source}) catch return oom();
+        const values = wire.mapOf(alloc, &.{
+            wire.entry("wxid", wire.str("wxid_a")),
+            wire.entry("uin", wire.uint(7)),
+        }) catch return oom();
+        const item = wire.mapOf(alloc, &.{
+            wire.entry("id", wire.str("rec-1")),
+            wire.entry("run_id", wire.str("run-up")),
+            wire.entry("type", wire.str("chat.key")),
+            wire.entry("values", values),
+            wire.entry("sources", sources),
+        }) catch return oom();
+        const items = wire.arrayOf(alloc, &.{item}) catch return oom();
+        const page = wire.mapOf(alloc, &.{
+            wire.entry("items", items),
+            wire.entry("cursor", .nil),
+        }) catch return oom();
+        return .{ .value = page };
+    }
+}.handle;
+
+test "a declared read decodes upstream records and keeps their sources" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    var stub = testing_stub.Stub.init(testing.allocator, null, readPage);
+    defer stub.deinit();
+    var cancelled = std.atomic.Value(bool).init(false);
+
+    const Key = struct {
+        wxid: []const u8,
+        uin: ?u64,
+    };
+    const reads = [_]descriptor.ReadDescriptor{.{
+        .source = "chat.key",
+        .fields = &.{
+            .{ .id = "wxid", .kind = .text },
+            .{ .id = "uin", .kind = .int },
+        },
+    }};
+    const start = protocol.RunStart{
+        .run_id = "run-reader",
+        .analyzer = "reader",
+        .target = .{ .kind = "file" },
+    };
+    const run = try Run.initWithDeclaration(
+        testContext(&stub, alloc, &cancelled),
+        start,
+        &.{},
+        &reads,
+        &.{},
+    );
+    var records = try run.read(Key, reads_mod.Reads.of(Key, "chat.key"));
+    const found = (try records.next()).?;
+    try testing.expectEqualStrings("wxid_a", found.value.wxid);
+    try testing.expectEqual(@as(?u64, 7), found.value.uin);
+    try testing.expectEqualStrings("rec-1", found.id);
+    try testing.expectEqualStrings("run-up", found.run_id);
+    try testing.expectEqualStrings("chat.key", found.record_type);
+    try testing.expectEqualStrings("part:1", found.sources[0].root.?);
+    try testing.expectEqual(null, try records.next());
+
+    // An undeclared read is refused before the host call.
+    try testing.expectError(
+        error.Fault,
+        run.read(Key, reads_mod.Reads.of(Key, "chat.other")),
+    );
+    try testing.expectEqualStrings("UNDECLARED_READ", sdk.codeOf(error.Fault));
+    _ = sdk.take();
+}
 test "warnings, progress and cancellation reach the host" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

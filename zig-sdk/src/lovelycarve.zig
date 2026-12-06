@@ -57,6 +57,13 @@ pub const Fault = errorcodes.Fault;
 /// `splitLines` / `decodeLossy` for parsers of text evidence.
 pub const text = @import("text.zig");
 
+/// Numbers read as times: Unix, WebKit, FILETIME and Apple epochs.
+pub const time = @import("time.zig");
+pub const TimeConversion = time.TimeConversion;
+
+/// Property lists: parsing XML and binary documents, and NSKeyedArchiver.
+pub const plist = @import("plist.zig");
+
 /// LPP v3 method names, limits and payload types (`run.start`, `file.*`, ...).
 pub const protocol = @import("protocol.zig");
 
@@ -75,6 +82,11 @@ pub const MessageLayout = schema.MessageLayout;
 pub const MediaLayout = schema.MediaLayout;
 pub const RecordSchema = schema.RecordSchema;
 
+/// Reading the records of other analyzers (`records.read`).
+pub const reads = @import("reads.zig");
+pub const Reads = reads.Reads;
+pub const BlobInfo = reads.BlobInfo;
+
 /// Records and their values: timestamps, severities, sources, dynamic records.
 pub const record = @import("record.zig");
 pub const DynamicRecord = record.DynamicRecord;
@@ -82,6 +94,24 @@ pub const Severity = record.Severity;
 pub const SourceRef = record.SourceRef;
 pub const Timestamp = record.Timestamp;
 pub const Blob = record.Blob;
+pub const FileLocation = record.FileLocation;
+pub const RecordRef = record.RecordRef;
+pub const Geo = record.Geo;
+pub const Url = record.Url;
+
+/// Host services: SQLite, text, property lists and registry hives.
+pub const services = @import("services.zig");
+pub const Sqlite = services.Sqlite;
+pub const SqliteKey = services.SqliteKey;
+pub const SqliteRow = services.SqliteRow;
+pub const TextReader = services.TextReader;
+pub const TextLine = services.TextLine;
+pub const Plist = services.Plist;
+pub const Registry = services.Registry;
+pub const RegistryKey = services.RegistryKey;
+pub const RegistryValue = services.RegistryValue;
+pub const DeletedRow = services.DeletedRow;
+pub const ServiceFile = services.ServiceFile;
 
 /// Path-pattern validation for declared inputs and `view.find`.
 pub const glob = @import("glob.zig");
@@ -160,11 +190,15 @@ test {
     _ = value;
     _ = errorcodes;
     _ = text;
+    _ = time;
+    _ = plist;
     _ = protocol;
     _ = schema;
     _ = icon;
     _ = icons;
     _ = record;
+    _ = reads;
+    _ = services;
     _ = glob;
     _ = host;
     _ = source;

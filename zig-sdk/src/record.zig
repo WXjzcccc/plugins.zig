@@ -173,6 +173,17 @@ pub const Timestamp = struct {
         const parsed = schema.parseTimestamp(self.asStr()) orelse return false;
         return parsed.offset_minutes != null;
     }
+
+    /// Seconds from this time to `end`. `null` when only one of them has a
+    /// known time zone: a local wall clock cannot be subtracted from an instant.
+    pub fn secondsUntil(self: *const Timestamp, end: *const Timestamp) ?f64 {
+        const start = schema.parseTimestamp(self.asStr()) orelse return null;
+        const finish = schema.parseTimestamp(end.asStr()) orelse return null;
+        if ((start.offset_minutes != null) != (finish.offset_minutes != null)) return null;
+        const seconds: i128 = @as(i128, finish.epoch_seconds) - @as(i128, start.epoch_seconds);
+        const nanos: i128 = @as(i128, finish.nanos) - @as(i128, start.nanos);
+        return @as(f64, @floatFromInt(seconds)) + @as(f64, @floatFromInt(nanos)) / 1_000_000_000.0;
+    }
 };
 
 /// Formats into the fixed timestamp buffer without an allocator.
@@ -264,7 +275,9 @@ pub const Severity = enum {
 /// Where a record came from: an evidence address, optionally down to a byte
 /// range. `root` is the volume key (`part:1`, `lvm:0:1`, `root`) and `path`
 /// the path inside that volume, so the source can be located whichever view
-/// the analyzer read it through.
+/// the analyzer read it through. Sources appear in the record's menu and
+/// details, not as a table column: a path worth reading in the list belongs in
+/// a `path` field.
 pub const SourceRef = struct {
     root: ?[]const u8 = null,
     path: ?[]const u8 = null,
@@ -289,6 +302,19 @@ pub const SourceRef = struct {
         return source;
     }
 
+    /// Decodes a source map from the host.
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!SourceRef {
+        _ = alloc;
+        return .{
+            .root = value.getString("root"),
+            .path = value.getString("path"),
+            .node_id = value.getString("node_id"),
+            .offset = value.getUint("offset"),
+            .length = value.getUint("length"),
+            .note = value.getString("note"),
+        };
+    }
+
     /// The protocol encoding: a map with only the fields that are set.
     pub fn toValue(self: SourceRef, alloc: std.mem.Allocator) sdk.Error!wire.Value {
         var entries: std.ArrayList(wire.Entry) = .empty;
@@ -301,6 +327,169 @@ pub const SourceRef = struct {
         return wire.mapOf(alloc, entries.items) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => sdk.fail("PROTOCOL_ERROR", "a record source is not encodable"),
+        };
+    }
+};
+
+/// Another record, named by the values of its key fields; the field's schema
+/// names the record type it references (`Field.withReferences`).
+pub const RecordRef = struct {
+    entries: []const wire.Entry = &.{},
+
+    /// A reference by one key field.
+    pub fn key(
+        alloc: std.mem.Allocator,
+        field: []const u8,
+        value: wire.Value,
+    ) error{OutOfMemory}!RecordRef {
+        const entries = try alloc.alloc(wire.Entry, 1);
+        entries[0] = wire.entry(field, value);
+        return .{ .entries = entries };
+    }
+
+    /// Adds another key field.
+    pub fn withKey(
+        self: RecordRef,
+        alloc: std.mem.Allocator,
+        field: []const u8,
+        value: wire.Value,
+    ) error{OutOfMemory}!RecordRef {
+        const entries = try alloc.alloc(wire.Entry, self.entries.len + 1);
+        @memcpy(entries[0..self.entries.len], self.entries);
+        entries[self.entries.len] = wire.entry(field, value);
+        return .{ .entries = entries };
+    }
+
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!RecordRef {
+        const items = switch (value) {
+            .map => |items| items,
+            else => return sdk.fail("INVALID_RECORD", "a record reference must be a map"),
+        };
+        return .{ .entries = try alloc.dupe(wire.Entry, items) };
+    }
+
+    pub fn toValue(self: RecordRef, alloc: std.mem.Allocator) sdk.Error!wire.Value {
+        return wire.mapOf(alloc, self.entries) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => sdk.fail("PROTOCOL_ERROR", "a record reference is not encodable"),
+        };
+    }
+};
+
+/// A position in degrees, with an optional accuracy in meters.
+pub const Geo = struct {
+    lat: f64,
+    lon: f64,
+    accuracy: ?f64 = null,
+
+    pub fn new(lat: f64, lon: f64) Geo {
+        return .{ .lat = lat, .lon = lon };
+    }
+
+    pub fn withAccuracy(self: Geo, meters: f64) Geo {
+        var geo = self;
+        geo.accuracy = meters;
+        return geo;
+    }
+
+    pub fn fromValueWith(value: wire.Value) sdk.Error!Geo {
+        const lat = value.getFloat("lat") orelse
+            return sdk.fail("INVALID_RECORD", "a position needs lat");
+        const lon = value.getFloat("lon") orelse
+            return sdk.fail("INVALID_RECORD", "a position needs lon");
+        return .{ .lat = lat, .lon = lon, .accuracy = value.getFloat("accuracy") };
+    }
+
+    pub fn toValue(self: Geo, alloc: std.mem.Allocator) sdk.Error!wire.Value {
+        var entries: std.ArrayList(wire.Entry) = .empty;
+        try entries.append(alloc, wire.entry("lat", .{ .float = self.lat }));
+        try entries.append(alloc, wire.entry("lon", .{ .float = self.lon }));
+        if (self.accuracy) |accuracy| {
+            try entries.append(alloc, wire.entry("accuracy", .{ .float = accuracy }));
+        }
+        return wire.mapOf(alloc, entries.items) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => sdk.fail("PROTOCOL_ERROR", "a position is not encodable"),
+        };
+    }
+};
+
+/// An address with a scheme (`https:`, `file:`, ...).
+pub const Url = struct {
+    text: []const u8,
+
+    pub fn new(text: []const u8) Url {
+        return .{ .text = text };
+    }
+
+    pub fn fromValueWith(value: wire.Value) sdk.Error!Url {
+        return switch (value) {
+            .string => |text| .{ .text = text },
+            else => sdk.fail("INVALID_RECORD", "a URL must be text"),
+        };
+    }
+
+    pub fn toValue(self: Url, alloc: std.mem.Allocator) sdk.Error!wire.Value {
+        _ = alloc;
+        return .{ .string = self.text };
+    }
+};
+
+/// A file of the evidence, or a byte range of one: the volume key, the path
+/// inside the volume and optionally the offset, length, MIME type and file
+/// node. The host shows, plays and exports it from the evidence; the bytes are
+/// not copied into the results.
+pub const FileLocation = struct {
+    root: []const u8,
+    path: []const u8,
+    offset: ?u64 = null,
+    length: ?u64 = null,
+    mime: ?[]const u8 = null,
+    node: ?[]const u8 = null,
+
+    pub fn new(root: []const u8, path: []const u8) FileLocation {
+        return .{ .root = root, .path = path };
+    }
+
+    /// Narrows the location to `length` bytes at `offset`.
+    pub fn range(self: FileLocation, offset: u64, length: u64) FileLocation {
+        var location = self;
+        location.offset = offset;
+        location.length = length;
+        return location;
+    }
+
+    /// Names the file's MIME type.
+    pub fn withMime(self: FileLocation, mime: []const u8) FileLocation {
+        var location = self;
+        location.mime = mime;
+        return location;
+    }
+
+    pub fn fromValueWith(alloc: std.mem.Allocator, value: wire.Value) sdk.Error!FileLocation {
+        _ = alloc;
+        return .{
+            .root = value.getString("root") orelse "",
+            .path = value.getString("path") orelse "",
+            .offset = value.getUint("offset"),
+            .length = value.getUint("length"),
+            .mime = value.getString("mime"),
+            .node = value.getString("node"),
+        };
+    }
+
+    /// The protocol encoding: a map with only the fields that are set.
+    pub fn toValue(self: FileLocation, alloc: std.mem.Allocator) sdk.Error!wire.Value {
+        var entries: std.ArrayList(wire.Entry) = .empty;
+        try entries.append(alloc, wire.entry("root", wire.str(self.root)));
+        try entries.append(alloc, wire.entry("path", wire.str(self.path)));
+        if (self.offset) |offset| try entries.append(alloc, wire.entry("offset", wire.uint(offset)));
+        if (self.length) |length| try entries.append(alloc, wire.entry("length", wire.uint(length)));
+        if (self.mime) |mime| try entries.append(alloc, wire.entry("mime", wire.str(mime)));
+        if (self.node) |node| try entries.append(alloc, wire.entry("node", wire.str(node)));
+        return wire.mapOf(alloc, entries.items) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => sdk.fail("PROTOCOL_ERROR", "a file location is not encodable"),
         };
     }
 };
@@ -405,6 +594,15 @@ test "timestamps format UTC and keep unknown zones local" {
     try testing.expectEqualStrings("2024-01-02T03:04:05", parsed.asStr());
     try testing.expect(!parsed.hasOffset());
     try testing.expectEqual(null, Timestamp.parse("yesterday"));
+}
+
+test "seconds between times need known zones on both sides" {
+    const start = Timestamp.fromUnix(1_704_164_645);
+    const later = Timestamp.parse("2024-01-02T03:04:07.5Z").?;
+    try testing.expectEqual(@as(?f64, 2.5), start.secondsUntil(&later));
+
+    const local = Timestamp.local(2024, 1, 2, 3, 4, 5).?;
+    try testing.expectEqual(@as(?f64, null), local.secondsUntil(&later));
 }
 
 test "severities use their protocol names" {
