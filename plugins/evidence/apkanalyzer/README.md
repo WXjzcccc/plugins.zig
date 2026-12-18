@@ -33,7 +33,7 @@ Scheme v2/v3/v3.1 签名，以及权限目录、加固与框架识别、应用�
 | `apk.signer` | 每个签名方案的签名者：方案、min/max SDK、签名与摘要算法、证书数 |
 | `apk.certificate` | 证书：SHA-256/SHA-1/MD5、序列号、主题、颁发者、生效/失效时间（RFC 3339）、算法、公钥位数 |
 | `apk.detection` | 加固（`protection`）与框架（`framework`）识别结果及其证据条目 |
-| `apk.entry` | 归档条目（仅勾选「列出归档条目」时） |
+| `apk.entry` | 归档条目（当前不输出，避免单个 APK 上万条） |
 | `apk.diagnostic` | 解析过程中可恢复的问题（阶段、级别、代码、消息、条目、偏移） |
 | `apk.icon` | 启动图标：条目、类型（位图/自适应/SVG）、大小、SHA-256、MIME 类型，以及经 `run.blob` 上传的图标字节（媒体展示缩略图，详情中查看；自适应图标取前景层） |
 
@@ -43,15 +43,8 @@ Scheme v2/v3/v3.1 签名，以及权限目录、加固与框架识别、应用�
 
 ## 选项
 
-两个分析器的选项相同：
-
-| 选项 | 类型 | 说明 |
-|---|---|---|
-| `items` | multi | 要输出的子项（应用信息、组件、权限、特性、元数据、签名、加固与框架、诊断、图标）；留空 = 全选 |
-| `entries` | flag | 列出归档条目；默认关闭，单个 APK 可能上万条 |
-| `locale` | text | 资源语言（如 `zh-CN`）；留空使用 Android 默认资源 |
-| `density` | text | 资源密度（dpi，如 `480`）；影响图标与尺寸类资源的挑选 |
-| `max_size` | text | 最大 APK 大小（MiB）；留空用解析器上限（2 GiB） |
+本插件没有分析器选项：始终输出全部记录类型（`apk.entry` 除外），资源语言、
+资源密度与 APK 大小上限使用默认值。
 
 ## 目录结构
 
@@ -117,7 +110,7 @@ zig-out/bin/probe.exe app.apk
 | `analyzeFile(io, …)` 直接读磁盘 | `analyzeBytes(alloc, data, …)` | 插件只能通过宿主的只读句柄读证据；文件读取在 `plugin/analyze.zig` |
 | 资源语言回退到本机 Windows 语言 | 只按选项/界面语言 | 分析结果不应取决于取证人员所用机器的区域设置 |
 | `logz` 写 `apk-analyzer.log` | SDK 的插件日志（`Run.log`） | 插件日志统一由宿主收集，日志里带解析子系统前缀 |
-| CLI / GUI 的文本与 JSON 输出（`utils/output/`） | 带类型的记录表 | 结果进 `records.db`，由界面按结构渲染、排序与检索；归档清单由「列出归档条目」选项产出 `apk.entry` |
+| CLI / GUI 的文本与 JSON 输出（`utils/output/`） | 带类型的记录表 | 结果进 `records.db`，由界面按结构渲染、排序与检索；归档条目 `apk.entry` 默认不输出 |
 | `embeded_asset` 模块路径在仓库根 | `src/embeded_asset.zig` | 模块内 `@embedFile` 只能引用模块目录内的文件 |
 | `core/analysis/api.zig`（转发 engine） | 不需要 | 插件直接引用 `core/analysis/engine.zig` |
 | CLI（`cli/`）与 GUI（`gui/`） | 不需要 | 参数解析与界面属于应用侧，插件只做解析 |

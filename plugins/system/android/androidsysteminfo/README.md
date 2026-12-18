@@ -36,13 +36,7 @@ MIUI（Android 13， venus / Mi 11），核心格式解析不绑定厂商。
 
 ## 选项
 
-| 分析器 | 选项 | 类型 | 语义 |
-| --- | --- | --- | --- |
-| baseinfo | `items` | multi | `device`（系统属性）/ `boot`（开机记录）/ `users`（设备用户）；**留空 = 全部** |
-| syslog | `buffers` | multi | `main`/`system`/`crash`/`radio`/`events`；**留空 = 全部缓冲区** |
-| syslog | `levels` | multi | `v`/`d`/`i`/`w`/`e`/`f`（小写 id，对应 logcat V~F）；**留空 = 全部级别** |
-| applist | `items` | multi | `list`（应用列表）/ `permissions`（授权权限）；**留空 = 全部** |
-| netrecords | `items` | multi | `wifi`/`bluetooth`/`adb`/`accounts`/`gnss`；**留空 = 全部** |
+本插件没有分析器选项：每个分析器始终输出全部子项。
 
 ## 格式实现
 

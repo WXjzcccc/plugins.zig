@@ -24,9 +24,6 @@ const DESCRIPTOR_VERSION = "2.0.1";
 const DESCRIPTOR_DESCRIPTION = "Windows 系统信息：系统版本、网卡、用户与默认浏览器";
 const DESCRIPTOR_PUBLISHER = "WXjzcccc";
 const DESCRIPTOR_LICENSE = "MIT";
-const OPTIONS_WINSYSTEMINFOEVIDENCE = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "sysinfo", .label = "系统信息" }, .{ .id = "netinfo", .label = "网卡信息" }, .{ .id = "userinfo", .label = "用户信息" }, .{ .id = "browser", .label = "默认浏览器" } } },
-};
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
@@ -41,8 +38,7 @@ pub const plugin = lc.Plugin{
         .withLabel("Windows 系统信息")
         .withTarget("evidence")
         .withCategory("baseinfo")
-        .withInputs(&.{ "**/Windows/System32/config/SYSTEM", "**/Windows/System32/config/SOFTWARE", "**/Windows/System32/config/SAM", "**/NTUSER.DAT" })
-        .withOptions(&OPTIONS_WINSYSTEMINFOEVIDENCE)},
+        .withInputs(&.{ "**/Windows/System32/config/SYSTEM", "**/Windows/System32/config/SOFTWARE", "**/Windows/System32/config/SAM", "**/NTUSER.DAT" })},
 };
 
 comptime {

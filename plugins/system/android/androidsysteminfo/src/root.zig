@@ -38,19 +38,6 @@ const DESCRIPTOR_VERSION = "2.0.0";
 const DESCRIPTOR_DESCRIPTION = "Android 系统信息：设备属性、开机记录、设备用户与安装应用";
 const DESCRIPTOR_PUBLISHER = "WXjzcccc";
 const DESCRIPTOR_LICENSE = "MIT";
-const OPTIONS_BASEINFO = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "device", .label = "系统属性" }, .{ .id = "boot", .label = "开机记录" }, .{ .id = "users", .label = "设备用户" } } },
-};
-const OPTIONS_SYSLOG = [_]lc.AnalyzerOption{
-    .{ .id = "buffers", .label = "日志缓冲区", .kind = .multi, .choices = &.{ .{ .id = "main", .label = "main" }, .{ .id = "system", .label = "system" }, .{ .id = "crash", .label = "crash" }, .{ .id = "radio", .label = "radio" }, .{ .id = "events", .label = "events" } } },
-    .{ .id = "levels", .label = "日志级别", .kind = .multi, .choices = &.{ .{ .id = "v", .label = "V (Verbose)" }, .{ .id = "d", .label = "D (Debug)" }, .{ .id = "i", .label = "I (Info)" }, .{ .id = "w", .label = "W (Warn)" }, .{ .id = "e", .label = "E (Error)" }, .{ .id = "f", .label = "F (Fatal)" } } },
-};
-const OPTIONS_APPLIST = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "list", .label = "应用列表" }, .{ .id = "permissions", .label = "授权权限" } } },
-};
-const OPTIONS_NETRECORDS = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "wifi", .label = "Wi-Fi" }, .{ .id = "bluetooth", .label = "蓝牙" }, .{ .id = "adb", .label = "ADB 授权" }, .{ .id = "accounts", .label = "系统账号" }, .{ .id = "gnss", .label = "GNSS 记录" } } },
-};
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
@@ -66,23 +53,19 @@ pub const plugin = lc.Plugin{
         .withLabel("系统信息")
         .withTarget("evidence")
         .withCategory("baseinfo")
-        .withInputs(&.{ "**/data/system/dropbox/SYSTEM_BOOT@*.txt", "**/data/system/last-header.txt", "**/data/system/packages.xml", "**/data/system/users/*.xml" })
-        .withOptions(&OPTIONS_BASEINFO), lc.analyzer(SYSLOG_ANALYZER, analyzers.syslog)
+        .withInputs(&.{ "**/data/system/dropbox/SYSTEM_BOOT@*.txt", "**/data/system/last-header.txt", "**/data/system/packages.xml", "**/data/system/users/*.xml" }), lc.analyzer(SYSLOG_ANALYZER, analyzers.syslog)
         .withLabel("系统日志")
         .withTarget("evidence")
         .withCategory("syslog")
-        .withInputs(&.{ "**/data/local/bootlog/bootlog.txt", "**/data/system/dropbox/*", "**/data/anr/*" })
-        .withOptions(&OPTIONS_SYSLOG), lc.analyzer(APPLIST_ANALYZER, analyzers.applist)
+        .withInputs(&.{ "**/data/local/bootlog/bootlog.txt", "**/data/system/dropbox/*", "**/data/anr/*" }), lc.analyzer(APPLIST_ANALYZER, analyzers.applist)
         .withLabel("应用列表")
         .withTarget("evidence")
         .withCategory("appinfo")
-        .withInputs(&.{ "**/data/system/packages.xml", "**/data/system/packages.list", "**/data/misc_de/*/apexdata/com.android.permission/runtime-permissions.xml" })
-        .withOptions(&OPTIONS_APPLIST), lc.analyzer(NETRECORDS_ANALYZER, analyzers.netrecords)
+        .withInputs(&.{ "**/data/system/packages.xml", "**/data/system/packages.list", "**/data/misc_de/*/apexdata/com.android.permission/runtime-permissions.xml" }), lc.analyzer(NETRECORDS_ANALYZER, analyzers.netrecords)
         .withLabel("网络与其他记录")
         .withTarget("evidence")
         .withCategory("netrecord")
-        .withInputs(&.{ "**/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml", "**/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml", "**/data/misc/bluedroid/bt_config.conf", "**/data/misc/bluedroid/bt_config.bak", "**/data/misc/adb/adb_keys", "**/data/misc/adb/adb_temp_keys.xml", "**/data/system_ce/*/accounts_ce.db", "**/data/system/gnssCollectData.db" })
-        .withOptions(&OPTIONS_NETRECORDS) },
+        .withInputs(&.{ "**/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml", "**/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml", "**/data/misc/bluedroid/bt_config.conf", "**/data/misc/bluedroid/bt_config.bak", "**/data/misc/adb/adb_keys", "**/data/misc/adb/adb_temp_keys.xml", "**/data/system_ce/*/accounts_ce.db", "**/data/system/gnssCollectData.db" }) },
 };
 
 comptime {

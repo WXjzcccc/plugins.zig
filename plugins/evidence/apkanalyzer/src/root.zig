@@ -29,20 +29,6 @@ const DESCRIPTOR_VERSION = "2.1.0";
 const DESCRIPTOR_DESCRIPTION = "APK 静态分析：应用信息、组件、权限、签名、加固检测与应用图标";
 const DESCRIPTOR_PUBLISHER = "WXjzcccc";
 const DESCRIPTOR_LICENSE = "MIT";
-const OPTIONS_APKEVIDENCE = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "info", .label = "应用信息" }, .{ .id = "components", .label = "组件" }, .{ .id = "permissions", .label = "权限" }, .{ .id = "features", .label = "特性" }, .{ .id = "metadata", .label = "元数据" }, .{ .id = "signing", .label = "签名" }, .{ .id = "detections", .label = "加固与框架" }, .{ .id = "diagnostics", .label = "诊断" }, .{ .id = "icon", .label = "应用图标" } } },
-    .{ .id = "entries", .label = "列出归档条目（单个 APK 可能上万条）", .kind = .flag },
-    .{ .id = "locale", .label = "资源语言（如 zh-CN，留空使用默认资源）", .kind = .text },
-    .{ .id = "density", .label = "资源密度（dpi，如 480）", .kind = .text },
-    .{ .id = "max_size", .label = "最大 APK 大小（MiB，留空用 1024）", .kind = .text },
-};
-const OPTIONS_APKFILE = [_]lc.AnalyzerOption{
-    .{ .id = "items", .label = "子项", .kind = .multi, .choices = &.{ .{ .id = "info", .label = "应用信息" }, .{ .id = "components", .label = "组件" }, .{ .id = "permissions", .label = "权限" }, .{ .id = "features", .label = "特性" }, .{ .id = "metadata", .label = "元数据" }, .{ .id = "signing", .label = "签名" }, .{ .id = "detections", .label = "加固与框架" }, .{ .id = "diagnostics", .label = "诊断" }, .{ .id = "icon", .label = "应用图标" } } },
-    .{ .id = "entries", .label = "列出归档条目（单个 APK 可能上万条）", .kind = .flag },
-    .{ .id = "locale", .label = "资源语言（如 zh-CN，留空使用默认资源）", .kind = .text },
-    .{ .id = "density", .label = "资源密度（dpi，如 480）", .kind = .text },
-    .{ .id = "max_size", .label = "最大 APK 大小（MiB，留空用 1024）", .kind = .text },
-};
 
 pub const plugin = lc.Plugin{
     .id = PLUGIN_ID,
@@ -57,14 +43,12 @@ pub const plugin = lc.Plugin{
         .withLabel("APK 分析")
         .withTarget("evidence")
         .withCategory("fileanalyzer")
-        .withInputs(&.{"**/*.apk"})
-        .withOptions(&OPTIONS_APKEVIDENCE), lc.analyzer(FILE_ANALYZER, analyzers.files)
+        .withInputs(&.{"**/*.apk"}), lc.analyzer(FILE_ANALYZER, analyzers.files)
         .withLabel("APK 分析")
         .withTarget("file")
         .withCategory("fileanalyzer")
         .withExtensions(&.{"apk"})
-        .withMimeTypes(&.{"application/vnd.android.package-archive"})
-        .withOptions(&OPTIONS_APKFILE) },
+        .withMimeTypes(&.{"application/vnd.android.package-archive"}) },
 };
 
 comptime {
