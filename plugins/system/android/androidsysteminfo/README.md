@@ -1,7 +1,7 @@
 # androidsysteminfo — Android 系统信息
 
  LovelyCarve 插件（LPP v3，SDK 0.4.0）：解析 Android `data` 分区（来自 zip/镜像内的
-`data/` 目录树）的系统信息、系统日志、应用列表与网络相关记录。检材参考为小米
+`data/` 目录树；输入模式带 `**/` 前缀，兼容检材中多个分区目录嵌套）的系统信息、系统日志、应用列表与网络相关记录。检材参考为小米
 MIUI（Android 13， venus / Mi 11），核心格式解析不绑定厂商。
 
 **时间**：所有时间戳统一以 **UTC+8** 输出（epoch 值换算；带其他偏移的墙钟时间先按原偏移定位瞬间再换算到 +8，文本无偏移时按 +8 解释）。
@@ -10,10 +10,10 @@ MIUI（Android 13， venus / Mi 11），核心格式解析不绑定厂商。
 
 | 分析器 | 名称 | 作用域 | 分类 | 输入 |
 | --- | --- | --- | --- | --- |
-| `baseinfo` | 系统信息 | evidence | baseinfo | `data/system/dropbox/SYSTEM_BOOT@*.txt`、`data/system/last-header.txt`、`data/system/packages.xml`、`data/system/users/*.xml` |
-| `syslog` | 系统日志 | evidence | syslog | `data/local/bootlog/bootlog.txt`、`data/system/dropbox/*`、`data/anr/*` |
-| `applist` | 应用列表 | evidence | appinfo | `data/system/packages.xml`、`data/system/packages.list`、`data/misc_de/*/apexdata/com.android.permission/runtime-permissions.xml` |
-| `netrecords` | 网络与其他记录 | evidence | netrecord | `data/misc/apexdata/com.android.wifi/WifiConfigStore*.xml`、`data/misc/bluedroid/bt_config.conf{,.bak}`、`data/misc/adb/adb_keys`、`data/misc/adb/adb_temp_keys.xml`、`data/system_ce/*/accounts_ce.db`、`data/system/gnssCollectData.db` |
+| `baseinfo` | 系统信息 | evidence | baseinfo | `**/data/system/dropbox/SYSTEM_BOOT@*.txt`、`**/data/system/last-header.txt`、`**/data/system/packages.xml`、`**/data/system/users/*.xml` |
+| `syslog` | 系统日志 | evidence | syslog | `**/data/local/bootlog/bootlog.txt`、`**/data/system/dropbox/*`、`**/data/anr/*` |
+| `applist` | 应用列表 | evidence | appinfo | `**/data/system/packages.xml`、`**/data/system/packages.list`、`**/data/misc_de/*/apexdata/com.android.permission/runtime-permissions.xml` |
+| `netrecords` | 网络与其他记录 | evidence | netrecord | `**/data/misc/apexdata/com.android.wifi/WifiConfigStore*.xml`、`**/data/misc/bluedroid/bt_config.conf{,.bak}`、`**/data/misc/adb/adb_keys`、`**/data/misc/adb/adb_temp_keys.xml`、`**/data/system_ce/*/accounts_ce.db`、`**/data/system/gnssCollectData.db` |
 
 ## 记录
 

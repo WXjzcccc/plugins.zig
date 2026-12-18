@@ -41,7 +41,7 @@ pub const plugin = lc.Plugin{
         .withLabel("Windows 系统信息")
         .withTarget("evidence")
         .withCategory("baseinfo")
-        .withInputs(&.{ "Windows/System32/config/SYSTEM", "Windows/System32/config/SOFTWARE", "Windows/System32/config/SAM", "**/NTUSER.DAT" })
+        .withInputs(&.{ "**/Windows/System32/config/SYSTEM", "**/Windows/System32/config/SOFTWARE", "**/Windows/System32/config/SAM", "**/NTUSER.DAT" })
         .withOptions(&OPTIONS_WINSYSTEMINFOEVIDENCE)},
 };
 
