@@ -16,6 +16,7 @@
 //! body; the trace time and ABI live there.
 
 const std = @import("std");
+const time = @import("time_zig");
 
 /// One parsed entry header. `time_text` keeps the raw ANR dump time (the
 /// caller turns it into a timestamp); dropbox entries have no in-file time.
@@ -124,7 +125,7 @@ pub fn parseTimeParts(text: []const u8) ?TimeParts {
 
     var offset: ?i32 = null;
     if (std.mem.indexOfScalar(u8, text, '+')) |plus| {
-        offset = parseOffset(text[plus + 1 ..]);
+        offset = parseOffset(text[plus..]);
     }
     return .{
         .year = @intCast(fields[0]),
@@ -138,12 +139,11 @@ pub fn parseTimeParts(text: []const u8) ?TimeParts {
 }
 
 fn parseOffset(text: []const u8) ?i32 {
-    // `0800` or `08:00`
-    const digits = std.mem.trimEnd(u8, text, " ");
-    if (digits.len < 4) return null;
-    const hours = std.fmt.parseInt(i32, digits[0..2], 10) catch return null;
-    const minutes = std.fmt.parseInt(i32, digits[2..4], 10) catch return null;
-    return hours * 60 + minutes;
+    // `+0800` or `+08:00`; parsed by the shared time zone package.
+    const suffix = std.mem.trimEnd(u8, text, " ");
+    if (suffix.len < 5 or suffix.len > 16) return null;
+    const zone = time.Zone.parse(suffix) orelse return null;
+    return zone.offset_minutes;
 }
 
 fn nextSeparatorEnd(text: []const u8, from: usize) ?usize {

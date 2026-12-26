@@ -21,6 +21,8 @@
         .zqlite = .{ .path = "libs/zqlite.zig" },
         // XML/binary property lists and NSKeyedArchiver archives.
         .plist_zig = .{ .path = "libs/plist.zig" },
+        // Shared timestamp/time zone conversions and RFC 3339 formatting.
+        .time_zig = .{ .path = "libs/time.zig" },
     },
     .paths = .{
         "build.zig",

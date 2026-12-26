@@ -12,6 +12,7 @@
 const std = @import("std");
 
 const lc = @import("lovelycarve");
+const time = @import("time_zig");
 const model = @import("../core/model.zig");
 const records = @import("records.zig");
 
@@ -325,72 +326,9 @@ fn describeName(alloc: std.mem.Allocator, name: model.DistinguishedName) lc.Erro
 /// record arena: the value must outlive this call.
 fn timeValue(alloc: std.mem.Allocator, raw: ?[]const u8) lc.Error!lc.wire.Value {
     const text_value = raw orelse return .nil;
-    const timestamp = parseX509Time(text_value) orelse return .nil;
-    return lc.wire.str(try std.fmt.allocPrint(alloc, "{s}", .{timestamp.asStr()}));
-}
-
-fn parseX509Time(raw: []const u8) ?lc.Timestamp {
-    if (raw.len == 13 and raw[12] == 'Z') {
-        // UTCTime: 1950-2049, per RFC 5280.
-        const year = twoDigits(raw[0..2]) orelse return null;
-        const full_year: i32 = if (year >= 50) 1900 + @as(i32, @intCast(year)) else 2000 + @as(i32, @intCast(year));
-        return utcTimestamp(
-            full_year,
-            twoDigits(raw[2..4]) orelse return null,
-            twoDigits(raw[4..6]) orelse return null,
-            twoDigits(raw[6..8]) orelse return null,
-            twoDigits(raw[8..10]) orelse return null,
-            twoDigits(raw[10..12]) orelse return null,
-        );
-    }
-    if (raw.len == 15 and raw[14] == 'Z') {
-        const year = fourDigits(raw[0..4]) orelse return null;
-        return utcTimestamp(
-            @intCast(year),
-            twoDigits(raw[4..6]) orelse return null,
-            twoDigits(raw[6..8]) orelse return null,
-            twoDigits(raw[8..10]) orelse return null,
-            twoDigits(raw[10..12]) orelse return null,
-            twoDigits(raw[12..14]) orelse return null,
-        );
-    }
-    return null;
-}
-
-/// The UTC instant of a calendar time, as the SDK renders it (2024-01-01T00:00:00Z).
-fn utcTimestamp(
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-) ?lc.Timestamp {
-    const days = lc.schema.daysFromCivil(year, month, day);
-    const seconds = days * 86_400 +
-        @as(i64, @intCast(hour)) * 3_600 +
-        @as(i64, @intCast(minute)) * 60 +
-        @as(i64, @intCast(@min(second, 59)));
-    // Round-trip through the SDK parser so an impossible date is refused.
-    const stamp = lc.Timestamp.fromUnix(seconds);
-    if (lc.schema.parseTimestamp(stamp.asStr()) == null) return null;
-    return stamp;
-}
-
-fn twoDigits(raw: []const u8) ?u32 {
-    if (raw.len != 2) return null;
-    if (raw[0] < '0' or raw[0] > '9' or raw[1] < '0' or raw[1] > '9') return null;
-    return @as(u32, raw[0] - '0') * 10 + (raw[1] - '0');
-}
-
-fn fourDigits(raw: []const u8) ?u32 {
-    if (raw.len != 4) return null;
-    var total: u32 = 0;
-    for (raw) |digit| {
-        if (digit < '0' or digit > '9') return null;
-        total = total * 10 + (digit - '0');
-    }
-    return total;
+    const instant = time.parseX509(text_value) orelse return .nil;
+    const rendered = time.Zone.utc.formatRfc3339(instant, .{}) orelse return .nil;
+    return lc.wire.str(try alloc.dupe(u8, rendered.asStr()));
 }
 
 /// apk.detection: one row per packer / framework detection.
@@ -580,22 +518,27 @@ test "icon bytes map to their image MIME type" {
 }
 
 test "x509 times become RFC 3339 timestamps" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
     try testing.expectEqualStrings(
         "2024-01-01T00:00:00Z",
-        parseX509Time("240101000000Z").?.asStr(),
+        (try timeValue(alloc, "240101000000Z")).string,
     );
     try testing.expectEqualStrings(
         "1999-12-31T23:59:59Z",
-        parseX509Time("991231235959Z").?.asStr(),
+        (try timeValue(alloc, "991231235959Z")).string,
     );
     try testing.expectEqualStrings(
         "2034-01-01T00:00:00Z",
-        parseX509Time("20340101000000Z").?.asStr(),
+        (try timeValue(alloc, "20340101000000Z")).string,
     );
     // A value that is not a time stays absent rather than becoming a wrong one.
-    try testing.expectEqual(null, parseX509Time("240101000000"));
-    try testing.expectEqual(null, parseX509Time("24010100000"));
-    try testing.expectEqual(null, parseX509Time(""));
+    try testing.expectEqual(lc.wire.Value.nil, try timeValue(alloc, "240101000000"));
+    try testing.expectEqual(lc.wire.Value.nil, try timeValue(alloc, "24010100000"));
+    try testing.expectEqual(lc.wire.Value.nil, try timeValue(alloc, ""));
+    try testing.expectEqual(lc.wire.Value.nil, try timeValue(alloc, null));
 }
 
 test "signature schemes list only what the package has" {

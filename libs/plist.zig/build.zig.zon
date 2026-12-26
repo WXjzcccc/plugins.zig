@@ -8,6 +8,8 @@
     .dependencies = .{
         // Property lists carry SDK values (`lc.wire.Value`) and dates.
         .lovelycarve = .{ .path = "../../zig-sdk" },
+        // Shared timestamp conversions (`time_zig`).
+        .time_zig = .{ .path = "../time.zig" },
     },
     .paths = .{
         "build.zig",

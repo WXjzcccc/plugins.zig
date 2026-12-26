@@ -13,6 +13,7 @@ const std = @import("std");
 
 const lc = @import("lovelycarve");
 const ini = @import("ini_zig");
+const time = @import("time_zig");
 
 const core = @import("../core/uuremote.zig");
 const registry = @import("../core/registry.zig");
@@ -165,7 +166,7 @@ pub fn analyzeRun(run: *const lc.Run) lc.Error!void {
                 optionalText(account.client_id),
                 optionalText(account.system_id),
                 optionalText(account.login_ip),
-                try timestampValue(run, account.issued_at),
+                try secondsTimestampValue(run, account.issued_at),
                 optionalText(account.credential_id),
             });
             if (state.account_file) |*file| emit = emit.from(file);
@@ -558,11 +559,17 @@ fn analyzeIni(state: *RunState, run: *const lc.Run, file: lc.FileRef, path: []co
 
 fn timestampValue(run: *const lc.Run, ms: ?i64) lc.Error!lc.wire.Value {
     const value = ms orelse return .nil;
-    // Format into the run arena: `Timestamp` owns an inline buffer, and a
-    // slice into a local would dangle before the record is encoded.
-    const timestamp = lc.record.Timestamp.fromUnixMillis(value);
-    const text = try run.context().arena.dupe(u8, timestamp.asStr());
-    return .{ .string = text };
+    // Format into the run arena: the timestamp text is a view into the
+    // package's inline buffer, which dies with this call.
+    const instant = time.Instant.fromUnixMillis(value);
+    const text = time.Zone.utc.formatRfc3339(instant, .{}) orelse return .nil;
+    return .{ .string = try run.context().arena.dupe(u8, text.asStr()) };
+}
+
+/// A Unix-seconds field rendered through the same time package path.
+fn secondsTimestampValue(run: *const lc.Run, seconds: ?i64) lc.Error!lc.wire.Value {
+    const value = seconds orelse return .nil;
+    return timestampValue(run, time.Instant.fromUnix(value).toUnixMillis());
 }
 
 fn optionalText(text: ?[]const u8) lc.wire.Value {

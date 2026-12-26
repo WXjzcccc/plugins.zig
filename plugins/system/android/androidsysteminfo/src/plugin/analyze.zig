@@ -13,6 +13,7 @@
 const std = @import("std");
 
 const lc = @import("lovelycarve");
+const time = @import("time_zig");
 const abx = @import("../core/abx.zig");
 const adb = @import("../core/adb.zig");
 const boot = @import("../core/boot.zig");
@@ -49,60 +50,26 @@ fn message(run: *const lc.Run, comptime format: []const u8, args: anytype) lc.Er
 /// rendered at UTC+8, the zone the reference device keeps its clocks in.
 /// Wall-clock inputs carrying another offset are converted, never
 /// relabelled.
-const ZONE_MINUTES: i64 = 8 * 60;
-
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
-fn daysFromCivil(year: i32, month: u32, day: u32) i64 {
-    var y: i64 = year;
-    if (month <= 2) y -= 1;
-    const era = @divFloor(y, 400);
-    const yoe: i64 = y - era * 400;
-    const m: i64 = @intCast(month);
-    const shift: i64 = if (m > 2) -3 else 9;
-    const doy: i64 = @divFloor(153 * (m + shift) + 2, 5) + @as(i64, @intCast(day)) - 1;
-    const doe: i64 = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
-    return era * 146097 + doe - 719468;
-}
-
-/// Epoch seconds of a wall clock that reads `h:m:s` at `offset_minutes`.
-fn epochAtOffset(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32, offset_minutes: i64) i64 {
-    const days = daysFromCivil(year, month, day);
-    return days * 86_400 + @as(i64, hour) * 3_600 + @as(i64, minute) * 60 + @as(i64, second) - offset_minutes * 60;
-}
+const EVIDENCE_ZONE: time.Zone = .{ .offset_minutes = 8 * 60 };
 
 /// Epoch seconds (plus milliseconds) rendered at UTC+8, RFC 3339.
 fn zoneText(arena: std.mem.Allocator, epoch_seconds: i64, millis: u32) lc.Error![]const u8 {
-    const local = epoch_seconds + ZONE_MINUTES * 60;
-    const days = @divFloor(local, 86_400);
-    const second_of_day: u64 = @intCast(@mod(local, 86_400));
-    const civil = lc.schema.civilFromDays(days);
-    const year: u32 = @intCast(@max(civil.year, 0));
-    if (millis == 0) {
-        return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}+08:00", .{
-            year,
-            civil.month,
-            civil.day,
-            second_of_day / 3_600,
-            second_of_day % 3_600 / 60,
-            second_of_day % 60,
-        });
-    }
-    return std.fmt.allocPrint(arena, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}+08:00", .{
-        year,
-        civil.month,
-        civil.day,
-        second_of_day / 3_600,
-        second_of_day % 3_600 / 60,
-        second_of_day % 60,
-        millis,
-    });
+    if (millis > 999) return "";
+    const instant = time.Instant.fromUnixSecondsNanos(epoch_seconds, millis * 1_000_000);
+    const text = EVIDENCE_ZONE.formatRfc3339(instant, .{
+        .fraction_digits = if (millis == 0) 0 else 3,
+    }) orelse return "";
+    return try arena.dupe(u8, text.asStr());
 }
 
 /// Epoch milliseconds as a UTC+8 timestamp value.
 fn millisTimestamp(arena: std.mem.Allocator, milliseconds: i64) lc.Error!lc.wire.Value {
-    const seconds = @divFloor(milliseconds, 1_000);
+    const instant = time.Instant.fromUnixMillis(milliseconds);
     const millis: u32 = @intCast(@mod(milliseconds, 1_000));
-    return .{ .string = try zoneText(arena, seconds, millis) };
+    const text = EVIDENCE_ZONE.formatRfc3339(instant, .{
+        .fraction_digits = if (millis == 0) 0 else 3,
+    }) orelse return .nil;
+    return .{ .string = try arena.dupe(u8, text.asStr()) };
 }
 
 /// Nil when absent.
@@ -122,9 +89,19 @@ fn uintValue(value: i64) lc.wire.Value {
 /// offset (defaulting to +8 when it carries none) fixes the instant, which
 /// is then rendered at +8.
 fn localTimestamp(arena: std.mem.Allocator, parts: dropbox.TimeParts) lc.Error!lc.wire.Value {
-    const offset: i64 = parts.offset_minutes orelse ZONE_MINUTES;
-    const seconds = epochAtOffset(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second, offset);
-    return .{ .string = try zoneText(arena, seconds, 0) };
+    const offset = parts.offset_minutes orelse EVIDENCE_ZONE.offset_minutes;
+    const instant = time.Instant.fromCivil(
+        parts.year,
+        parts.month,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+        0,
+        offset,
+    ) orelse return .nil;
+    const text = EVIDENCE_ZONE.formatRfc3339(instant, .{ .fraction_digits = 0 }) orelse return .nil;
+    return .{ .string = try arena.dupe(u8, text.asStr()) };
 }
 
 /// Decompresses one gzip stream (a DropBox `.gz` entry) into a
@@ -274,7 +251,7 @@ pub fn analyzeBaseinfo(run: *const lc.Run, inputs: []const lc.FileRef, items: Ba
 
         if (last_header) |file| {
             if (try readBytes(run, file, MAX_TEXT_SIZE)) |text| {
-                    const header = boot.parseHeader(arena, text) catch |err| switch (err) {
+                const header = boot.parseHeader(arena, text) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                 };
                 header_count += 1;
@@ -285,7 +262,7 @@ pub fn analyzeBaseinfo(run: *const lc.Run, inputs: []const lc.FileRef, items: Ba
 
         if (packages_file) |file| {
             if (try readBytes(run, file, MAX_XML_SIZE)) |bytes| {
-                    if (abx.parse(arena, bytes)) |parsed| {
+                if (abx.parse(arena, bytes)) |parsed| {
                     for (parsed.children) |child| {
                         if (!std.mem.eql(u8, child.name, "version")) continue;
                         for (child.attributes) |attribute| {
@@ -655,17 +632,22 @@ fn flushLog(
     // zone); every value renders at UTC+8.
     var time_value: lc.wire.Value = .nil;
     if (pending_log.banner) |banner| {
-        const offset: i64 = banner.offset_minutes orelse ZONE_MINUTES;
-        const seconds = epochAtOffset(
+        const offset = banner.offset_minutes orelse EVIDENCE_ZONE.offset_minutes;
+        const millis: u32 = @intCast(@mod(entry.millis, 1_000));
+        if (time.Instant.fromCivil(
             banner.year,
             entry.month,
             entry.day,
             entry.hour,
             entry.minute,
             entry.second,
+            millis * 1_000_000,
             offset,
-        );
-        time_value = .{ .string = try zoneText(arena, seconds, entry.millis) };
+        )) |instant| {
+            if (EVIDENCE_ZONE.formatRfc3339(instant, .{ .fraction_digits = 3 })) |text| {
+                time_value = .{ .string = try arena.dupe(u8, text.asStr()) };
+            }
+        }
     }
 
     try run.record(records.LOG_TYPE, &.{
@@ -966,7 +948,7 @@ pub fn analyzeNetrecords(run: *const lc.Run, inputs: []const lc.FileRef, items: 
         if (wifi_file) |file| {
             const bytes = (try readBytes(run, file, MAX_XML_SIZE)) orelse "";
             if (bytes.len > 0) {
-                    var networks: std.ArrayList(wifi.Network) = .empty;
+                var networks: std.ArrayList(wifi.Network) = .empty;
                 if (wifi.parseConfigStore(arena, bytes, &networks)) |_| {
                     for (networks.items) |network| {
                         try run.record(records.WIFI_TYPE, &.{
@@ -993,7 +975,7 @@ pub fn analyzeNetrecords(run: *const lc.Run, inputs: []const lc.FileRef, items: 
         if (softap_file) |file| {
             const bytes = (try readBytes(run, file, MAX_XML_SIZE)) orelse "";
             if (bytes.len > 0) {
-                    if (wifi.parseSoftAp(arena, bytes)) |soft_ap| {
+                if (wifi.parseSoftAp(arena, bytes)) |soft_ap| {
                     if (soft_ap) |ap| {
                         try run.record(records.SOFTAP_TYPE, &.{
                             lc.wire.str(ap.ssid),
@@ -1022,7 +1004,7 @@ pub fn analyzeNetrecords(run: *const lc.Run, inputs: []const lc.FileRef, items: 
         if (bt_conf) |file| {
             const bytes = (try readBytes(run, file, MAX_TEXT_SIZE)) orelse "";
             if (bytes.len > 0) {
-                    bluetooth.parse(arena, bytes, &devices) catch |err| switch (err) {
+                bluetooth.parse(arena, bytes, &devices) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                 };
                 run.log(.info, try message(run, "已解析 {s}（{d} 条蓝牙记录）", .{ displayPath(file), devices.items.len }));
@@ -1032,7 +1014,7 @@ pub fn analyzeNetrecords(run: *const lc.Run, inputs: []const lc.FileRef, items: 
             if (bt_bak) |file| {
                 const bytes = (try readBytes(run, file, MAX_TEXT_SIZE)) orelse "";
                 if (bytes.len > 0) {
-                            bluetooth.parse(arena, bytes, &devices) catch |err| switch (err) {
+                    bluetooth.parse(arena, bytes, &devices) catch |err| switch (err) {
                         error.OutOfMemory => return error.OutOfMemory,
                     };
                     run.log(.info, try message(run, "已解析备份 {s}（{d} 条蓝牙记录）", .{ displayPath(file), devices.items.len }));
@@ -1343,10 +1325,10 @@ fn emitGnss(run: *const lc.Run, file: lc.FileRef) lc.Error!usize {
 
 const testing = std.testing;
 
-test "daysFromCivil matches the Unix epoch" {
-    try testing.expectEqual(@as(i64, 0), daysFromCivil(1970, 1, 1));
-    try testing.expectEqual(@as(i64, -1), daysFromCivil(1969, 12, 31));
-    try testing.expectEqual(@as(i64, 19_752), daysFromCivil(2024, 1, 30)); // python: date(2024,1,30)-date(1970,1,1)
+test "time package converts the reference calendar epoch" {
+    try testing.expectEqual(@as(i64, 0), time.daysFromCivil(1970, 1, 1));
+    try testing.expectEqual(@as(i64, -1), time.daysFromCivil(1969, 12, 31));
+    try testing.expectEqual(@as(i64, 19_752), time.daysFromCivil(2024, 1, 30)); // python: date(2024,1,30)-date(1970,1,1)
 }
 
 test "zoneText renders epoch values at UTC+8" {
@@ -1370,21 +1352,36 @@ test "localTimestamp converts foreign offsets to +08:00" {
 
     // A +0800 wall clock stays as-is.
     const local = try localTimestamp(arena, .{
-        .year = 1975, .month = 2, .day = 26, .hour = 2, .minute = 43, .second = 51,
+        .year = 1975,
+        .month = 2,
+        .day = 26,
+        .hour = 2,
+        .minute = 43,
+        .second = 51,
         .offset_minutes = 480,
     });
     try testing.expectEqualStrings("1975-02-26T02:43:51+08:00", local.string);
 
     // A UTC wall clock shifts eight hours forward.
     const utc = try localTimestamp(arena, .{
-        .year = 2026, .month = 1, .day = 1, .hour = 0, .minute = 0, .second = 0,
+        .year = 2026,
+        .month = 1,
+        .day = 1,
+        .hour = 0,
+        .minute = 0,
+        .second = 0,
         .offset_minutes = 0,
     });
     try testing.expectEqualStrings("2026-01-01T08:00:00+08:00", utc.string);
 
     // No offset in the text: read as +8.
     const zoneless = try localTimestamp(arena, .{
-        .year = 2026, .month = 7, .day = 17, .hour = 13, .minute = 16, .second = 22,
+        .year = 2026,
+        .month = 7,
+        .day = 17,
+        .hour = 13,
+        .minute = 16,
+        .second = 22,
         .offset_minutes = null,
     });
     try testing.expectEqualStrings("2026-07-17T13:16:22+08:00", zoneless.string);
@@ -1392,13 +1389,13 @@ test "localTimestamp converts foreign offsets to +08:00" {
 
 /// `gzip.compress(b"Process: recovery\nSubject: ...")` — 87 bytes → 98.
 const gz_fixture = [_]u8{
-    31, 139, 8,   0,   143, 135, 220, 106, 2,   255, 11,  40,  202, 79,  78,  45,
-    46, 182, 82,  40,  74,  77,  206, 47,  75,  45,  170, 228, 10, 46,  77,  202,
-    74, 77,  46,  177, 82,  8,   142, 12,  14,  113, 245, 141, 15, 114, 117, 246,
-    15, 115, 13,  138, 140, 247, 241, 119, 231, 114, 41,  202, 47, 40,  72,  77,
-    209, 117, 206, 47,  205, 3,   42,  49,  224, 226, 130, 233, 83, 200, 201, 79,
+    31,  139, 8,   0,   143, 135, 220, 106, 2,   255, 11,  40,  202, 79,  78,  45,
+    46,  182, 82,  40,  74,  77,  206, 47,  75,  45,  170, 228, 10,  46,  77,  202,
+    74,  77,  46,  177, 82,  8,   142, 12,  14,  113, 245, 141, 15,  114, 117, 246,
+    15,  115, 13,  138, 140, 247, 241, 119, 231, 114, 41,  202, 47,  40,  72,  77,
+    209, 117, 206, 47,  205, 3,   42,  49,  224, 226, 130, 233, 83,  200, 201, 79,
     87,  72,  202, 79,  1,   50,  50,  243, 82,  1,   251, 80,  254, 216, 87,  0,
-    0,  0,
+    0,   0,
 };
 
 test "gunzipBytes round-trips a dropbox entry" {

@@ -14,6 +14,8 @@
         .regf_zig = .{ .path = "../../../../libs/regf.zig" },
         // Ciphers and hashes (RC4, DES, AES-CBC, MD5) for SAM hash decryption.
         .zig_cryptobin = .{ .path = "../../../../libs/zig-cryptobin" },
+        // Shared timestamp conversions and time zone formatting.
+        .time_zig = .{ .path = "../../../../libs/time.zig" },
     },
     .paths = .{
         "build.zig",

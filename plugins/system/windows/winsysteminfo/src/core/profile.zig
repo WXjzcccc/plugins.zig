@@ -7,6 +7,8 @@
 //! the original opened `SAM\Domains\Account`.
 
 const std = @import("std");
+const regf = @import("regf_zig");
+const time = @import("time_zig");
 const hive_mod = @import("hive.zig");
 const bootkey = @import("bootkey.zig");
 const sam = @import("sam.zig");
@@ -25,6 +27,8 @@ pub const SystemItem = struct {
     value: []const u8 = "",
     /// Unix seconds; set for the date items.
     timestamp: ?i64 = null,
+    /// Render in the system's local time zone (items labelled 本地时区).
+    local_timezone: bool = false,
 };
 
 /// Collects the system information rows. The SOFTWARE hive is required (as in
@@ -47,8 +51,12 @@ pub fn collectSystemInfo(
         fn put(self: @This(), item: []const u8, value: []const u8) !void {
             try self.items.append(self.alloc, .{ .item = item, .value = value });
         }
-        fn putTime(self: @This(), item: []const u8, unix: ?i64) !void {
-            try self.items.append(self.alloc, .{ .item = item, .timestamp = unix });
+        fn putTime(self: @This(), item: []const u8, unix: ?i64, local_timezone: bool) !void {
+            try self.items.append(self.alloc, .{
+                .item = item,
+                .timestamp = unix,
+                .local_timezone = local_timezone,
+            });
         }
         fn softwareString(self: @This(), path: []const u8, name: []const u8) ![]const u8 {
             return (try self.software_hive.stringValue(path, name, self.alloc)) orelse "";
@@ -66,14 +74,14 @@ pub fn collectSystemInfo(
     try ctx.put("计算机名称", try computerName(alloc, system_hive));
     try ctx.put("版本信息", try ctx.softwareString(version_path, "EditionID"));
     const install_date = software_hive.dwordValue(version_path, "InstallDate");
-    try ctx.putTime("安装时间(本地时区)", if (install_date) |seconds| @as(i64, seconds) else null);
+    try ctx.putTime("安装时间(本地时区)", if (install_date) |seconds| @as(i64, seconds) else null, true);
     try ctx.put("系统名称", try ctx.softwareString(version_path, "ProductName"));
     try ctx.put("发行ID", try ctx.softwareString(version_path, "ReleaseId"));
     try ctx.put("产品ID", try ctx.softwareString(version_path, "ProductId"));
     try ctx.put("注册所有者", try ctx.softwareString(version_path, "RegisteredOwner"));
     try ctx.put("注册组织", try ctx.softwareString(version_path, "RegisteredOrganization"));
     try ctx.put("系统时区", try timeZone(alloc, system_hive, software_hive));
-    try ctx.putTime("最后一次正常关机时间(本地时区)", try lastShutdownTime(system_hive, alloc));
+    try ctx.putTime("最后一次正常关机时间(本地时区)", try lastShutdownTime(system_hive, alloc), true);
     const spkp_path = version_path ++ "\\SoftwareProtectionPlatform";
     if (software_hive.hasKey(spkp_path)) {
         try ctx.put("产品密钥备份(非当前密钥)", try ctx.softwareString(spkp_path, "BackupProductKeyDefault"));
@@ -104,6 +112,25 @@ fn timeZone(alloc: Allocator, system_hive: ?*Hive, software_hive: *Hive) error{O
     return (try software_hive.stringValue(zone_path, "Display", alloc)) orelse "";
 }
 
+/// UTC offset in minutes east of UTC from `<ControlSet>\Control\TimeZoneInformation`.
+/// Windows stores `Bias` as the minutes to add to local time to reach UTC;
+/// `ActiveTimeBias` is the bias in effect when the system last ran (it
+/// includes daylight saving), so it wins over `Bias`.
+pub fn timeZoneOffset(system_hive: ?*Hive, alloc: Allocator) error{OutOfMemory}!?i32 {
+    const hive = system_hive orelse return null;
+    const path = try std.fmt.allocPrint(alloc, "{s}\\Control\\TimeZoneInformation", .{try bootkey.controlSetName(hive, alloc)});
+    const bias: i32 = if (hive.dwordValue(path, "ActiveTimeBias")) |value|
+        @bitCast(value)
+    else if (hive.dwordValue(path, "Bias")) |value|
+        @bitCast(value)
+    else
+        return null;
+    if (bias == std.math.minInt(i32)) return null;
+    const offset = -bias;
+    if (offset <= -24 * 60 or offset >= 24 * 60) return null;
+    return offset;
+}
+
 /// `ShutdownTime`, an 8-byte FILETIME in `<ControlSet>\Control\Windows`.
 fn lastShutdownTime(system_hive: ?*Hive, alloc: Allocator) error{OutOfMemory}!?i64 {
     const hive = system_hive orelse return null;
@@ -112,7 +139,7 @@ fn lastShutdownTime(system_hive: ?*Hive, alloc: Allocator) error{OutOfMemory}!?i
     if (raw.len < 8) return null;
     const filetime = std.mem.readInt(u64, raw[0..8], .little);
     if (filetime == 0) return null;
-    return hive_mod.filetimeToUnix(filetime);
+    return time.Instant.fromFiletime(filetime).seconds;
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +371,7 @@ pub fn collectUsers(
 
 fn filetimeOrNull(filetime: u64) ?i64 {
     if (filetime == 0) return null;
-    return hive_mod.filetimeToUnix(filetime);
+    return time.Instant.fromFiletime(filetime).seconds;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,4 +396,45 @@ test "macString formats bytes with colons" {
 test "empty filetimes report as null" {
     try testing.expectEqual(@as(?i64, null), filetimeOrNull(0));
     try testing.expectEqual(@as(?i64, 0), filetimeOrNull(116_444_736_000_000_000));
+}
+
+test "time zone offset negates the Windows bias and prefers ActiveTimeBias" {
+    const path = "ControlSet001\\Control\\TimeZoneInformation";
+
+    {
+        var raw = try regf.Hive.initEmpty(testing.allocator, "SYSTEM");
+        defer raw.deinit();
+        var key = try raw.createKey(path);
+        key.deinit(testing.allocator);
+        try raw.setValue(path, "Bias", .{ .dword = @bitCast(@as(i32, -480)) });
+        const bytes = try raw.toBytes(testing.allocator);
+        defer testing.allocator.free(bytes);
+
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        var hive = try Hive.open(arena_state.allocator(), bytes);
+        try testing.expectEqual(
+            @as(?i32, 480),
+            try timeZoneOffset(&hive, arena_state.allocator()),
+        );
+    }
+
+    {
+        var raw = try regf.Hive.initEmpty(testing.allocator, "SYSTEM");
+        defer raw.deinit();
+        var key = try raw.createKey(path);
+        key.deinit(testing.allocator);
+        try raw.setValue(path, "Bias", .{ .dword = @bitCast(@as(i32, -480)) });
+        try raw.setValue(path, "ActiveTimeBias", .{ .dword = @bitCast(@as(i32, -300)) });
+        const bytes = try raw.toBytes(testing.allocator);
+        defer testing.allocator.free(bytes);
+
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        var hive = try Hive.open(arena_state.allocator(), bytes);
+        try testing.expectEqual(
+            @as(?i32, 300),
+            try timeZoneOffset(&hive, arena_state.allocator()),
+        );
+    }
 }

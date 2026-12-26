@@ -8,6 +8,7 @@
 const std = @import("std");
 
 const lc = @import("lovelycarve");
+const time = @import("time_zig");
 const hive_mod = @import("../core/hive.zig");
 const profile = @import("../core/profile.zig");
 const records = @import("records.zig");
@@ -199,12 +200,17 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
             const items_out = profile.collectSystemInfo(run_arena, system_hive, software) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
             };
+            const local_zone = try localTimeZone(run, system_hive, run_arena);
             for (items_out) |item| {
                 const from_system = std.mem.eql(u8, item.item, "计算机名称") or
                     std.mem.eql(u8, item.item, "系统时区") or
                     std.mem.eql(u8, item.item, "最后一次正常关机时间(本地时区)");
                 const value = if (item.timestamp) |seconds|
-                    try timestampValue(run_arena, seconds)
+                    try displayTimestampValue(
+                        run_arena,
+                        seconds,
+                        if (item.local_timezone) local_zone else time.Zone.utc,
+                    )
                 else
                     lc.wire.str(item.value);
                 var emit = run.record(records.SYSTEM_TYPE, &.{
@@ -245,8 +251,8 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
                     lc.wire.str(adapter.dhcp_ip),
                     lc.wire.str(adapter.dhcp_gateway),
                     lc.wire.str(adapter.dhcp_server),
-                    try timestampValue(run_arena, adapter.lease_obtained),
-                    try timestampValue(run_arena, adapter.lease_expires),
+                    try timestampValue(run_arena, adapter.lease_obtained, time.Zone.utc),
+                    try timestampValue(run_arena, adapter.lease_expires, time.Zone.utc),
                 }).from(system_file_ref).emit();
             }
             run.log(.info, try message(run, "网卡信息完成，{d} 条记录", .{run.emitted() - section_before}));
@@ -281,9 +287,9 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
                     lc.wire.str(user.nt_hash),
                     lc.wire.str(user.full_name),
                     lc.wire.str(user.comment),
-                    try timestampValue(run_arena, user.last_login),
-                    try timestampValue(run_arena, user.last_pwd_change),
-                    try timestampValue(run_arena, user.last_failed_login),
+                    try timestampValue(run_arena, user.last_login, time.Zone.utc),
+                    try timestampValue(run_arena, user.last_pwd_change, time.Zone.utc),
+                    try timestampValue(run_arena, user.last_failed_login, time.Zone.utc),
                     .{ .int = user.logon_count },
                     .{ .int = user.invalid_logon_count },
                     .{ .uint = user.user_attribute },
@@ -378,11 +384,49 @@ fn loadHive(
     run.log(.info, try message(run, "已解析配置单元 {s}（{d} 字节）", .{ path, file.size() }));
 }
 
-/// A Unix timestamp value, or nil when the event never happened.
-fn timestampValue(alloc: std.mem.Allocator, seconds: ?i64) lc.Error!lc.wire.Value {
+/// The system's local zone: the SYSTEM hive's time-zone bias first, then the
+/// evidence profile fact, else UTC. A fixed offset is the exact value Windows
+/// records for the zone in effect on the imaged system.
+fn localTimeZone(
+    run: *const lc.Run,
+    system_hive: ?*hive_mod.Hive,
+    alloc: std.mem.Allocator,
+) lc.Error!time.Zone {
+    if (system_hive) |hive| {
+        const offset = try profile.timeZoneOffset(hive, alloc);
+        if (offset) |minutes| {
+            if (time.Zone.fixed(minutes)) |zone| return zone;
+        }
+    }
+    if (run.profileFacts().timezone()) |name| {
+        if (time.Zone.parse(name)) |zone| return zone;
+    }
+    return time.Zone.utc;
+}
+
+/// A Unix timestamp value in `zone` as RFC 3339, or nil when the event never
+/// happened. `timestamp` record fields keep this protocol form.
+fn timestampValue(
+    alloc: std.mem.Allocator,
+    seconds: ?i64,
+    zone: time.Zone,
+) lc.Error!lc.wire.Value {
     const value = seconds orelse return .nil;
-    const timestamp = lc.record.Timestamp.fromUnix(value);
-    return lc.wire.str(try alloc.dupe(u8, timestamp.asStr()));
+    const instant = time.Instant.fromUnix(value);
+    const text = zone.formatRfc3339(instant, .{}) orelse return .nil;
+    return lc.wire.str(try alloc.dupe(u8, text.asStr()));
+}
+
+/// A human-readable time for a text field: `YYYY-MM-DD HH:MM:SS UTC+8`.
+fn displayTimestampValue(
+    alloc: std.mem.Allocator,
+    seconds: ?i64,
+    zone: time.Zone,
+) lc.Error!lc.wire.Value {
+    const value = seconds orelse return .nil;
+    const instant = time.Instant.fromUnix(value);
+    const text = zone.formatDisplay(instant, .{}) orelse return .nil;
+    return lc.wire.str(try alloc.dupe(u8, text.asStr()));
 }
 
 const testing = std.testing;
@@ -420,4 +464,23 @@ test "classify splits the ForensicsTool input roles" {
 test "items default to everything when the option is absent" {
     const items = Items.fromOptions(lc.Options.init(.nil));
     try testing.expect(items.sysinfo and items.netinfo and items.userinfo and items.browser);
+}
+
+test "local text timestamps render with the image zone" {
+    // 2026-07-28T02:21:23Z in UTC+8.
+    const stamp: i64 = 1_785_205_283;
+    const local = try displayTimestampValue(testing.allocator, stamp, time.Zone.fixed(8 * 60).?);
+    defer testing.allocator.free(local.string);
+    try testing.expectEqualStrings("2026-07-28 10:21:23 UTC+8", local.string);
+
+    const utc = try displayTimestampValue(testing.allocator, stamp, time.Zone.utc);
+    defer testing.allocator.free(utc.string);
+    try testing.expectEqualStrings("2026-07-28 02:21:23 UTC", utc.string);
+
+    // Protocol timestamp fields stay RFC 3339 for host sorting/projection.
+    const rfc = try timestampValue(testing.allocator, stamp, time.Zone.utc);
+    defer testing.allocator.free(rfc.string);
+    try testing.expectEqualStrings("2026-07-28T02:21:23Z", rfc.string);
+
+    try testing.expectEqual(lc.wire.Value.nil, try timestampValue(testing.allocator, null, time.Zone.utc));
 }

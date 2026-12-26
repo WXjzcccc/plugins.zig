@@ -16,6 +16,7 @@
 //! The 17-digit group is `yyyyMMddHHmmssSSS`; the trailing number is the pid.
 
 const std = @import("std");
+const time = @import("time_zig");
 
 /// What a `.slog` file logs.
 pub const Kind = enum {
@@ -136,26 +137,23 @@ fn parseStamp(text: []const u8) ?i64 {
     if (month < 1 or month > 12) return null;
     if (day < 1 or day > 31) return null;
     if (hour > 23 or minute > 59 or second > 59) return null;
-    const days = daysFromCivil(year, month, day);
-    const seconds = days * 86_400 +
-        @as(i64, hour) * 3600 + @as(i64, minute) * 60 + second;
-    return seconds * 1000 + millis;
+    // The name carries a wall clock with no offset; keep the existing
+    // convention of reading it at UTC.
+    const instant = time.Instant.fromCivil(
+        @intCast(year),
+        @intCast(month),
+        @intCast(day),
+        @intCast(hour),
+        @intCast(minute),
+        @intCast(second),
+        @intCast(millis * 1_000_000),
+        0,
+    ) orelse return null;
+    return instant.toUnixMillis();
 }
 
 fn parseInt(text: []const u8) ?i64 {
     return std.fmt.parseInt(i64, text, 10) catch null;
-}
-
-/// Days since 1970-01-01 for a proleptic Gregorian civil date (Howard
-/// Hinnant's `days_from_civil`).
-fn daysFromCivil(year: i64, month: i64, day: i64) i64 {
-    const y = if (month <= 2) year - 1 else year;
-    const era = @divFloor(y, 400);
-    const yoe = y - era * 400;
-    const m = if (month > 2) month - 3 else month + 9;
-    const doy = @divFloor(153 * m + 2, 5) + day - 1;
-    const doe = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
-    return era * 146_097 + doe - 719_468;
 }
 
 const testing = std.testing;
@@ -167,8 +165,7 @@ test "parses connection log names of both roles" {
     try testing.expectEqual(@as(u32, 1556), controlled.pid.?);
     try testing.expectEqual(@as(u32, 0), controlled.segment);
     // 2026-08-30T10:08:46.506 local time read as UTC (no offset recorded).
-    const expected: i64 = daysFromCivil(2026, 8, 30) * 86_400_000 +
-        10 * 3_600_000 + 8 * 60_000 + 46_000 + 506;
+    const expected = time.Instant.fromCivil(2026, 8, 30, 10, 8, 46, 506 * 1_000_000, 0).?.toUnixMillis();
     try testing.expectEqual(expected, controlled.start_ms.?);
 
     const controller = parseName("connection_log_controller_20260829105508476_14480.slog").?;

@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const lc = @import("lovelycarve");
+const time = @import("time_zig");
 const bootkey = @import("core/bootkey.zig");
 const hive_mod = @import("core/hive.zig");
 const profile = @import("core/profile.zig");
@@ -82,11 +83,23 @@ pub fn main(init: std.process.Init) !void {
         var values: std.heap.ArenaAllocator = .init(gpa);
         defer values.deinit();
         std.debug.print("\n== 系统信息 ==\n", .{});
+        const local_zone: time.Zone = blk: {
+            if (system_hive) |*system| {
+                if (try profile.timeZoneOffset(system, values.allocator())) |minutes| {
+                    break :blk time.Zone.fixed(minutes) orelse time.Zone.utc;
+                }
+            }
+            break :blk time.Zone.utc;
+        };
         const items = try profile.collectSystemInfo(values.allocator(), if (system_hive) |*s| s else null, software);
         for (items) |item| {
             if (item.timestamp) |seconds| {
-                const timestamp = lc.record.Timestamp.fromUnix(seconds);
-                std.debug.print("  {s}: {s}\n", .{ item.item, timestamp.asStr() });
+                const zone = if (item.local_timezone) local_zone else time.Zone.utc;
+                if (zone.formatDisplay(time.Instant.fromUnix(seconds), .{})) |text| {
+                    std.debug.print("  {s}: {s}\n", .{ item.item, text.asStr() });
+                } else {
+                    std.debug.print("  {s}: <out of range>\n", .{item.item});
+                }
             } else {
                 std.debug.print("  {s}: {s}\n", .{ item.item, item.value });
             }
@@ -118,8 +131,11 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("  {s}  sid={s} rid={s}\n", .{ user.username, user.sid, user.rid });
             std.debug.print("    nt hash {s}\n", .{user.nt_hash});
             if (user.last_login) |seconds| {
-                const timestamp = lc.record.Timestamp.fromUnix(seconds);
-                std.debug.print("    last login {s}\n", .{timestamp.asStr()});
+                if (time.Zone.utc.formatRfc3339(time.Instant.fromUnix(seconds), .{})) |text| {
+                    std.debug.print("    last login {s}\n", .{text.asStr()});
+                } else {
+                    std.debug.print("    last login <out of range>\n", .{});
+                }
             }
             std.debug.print("    logons {d} failed {d} attr 0x{x}\n", .{ user.logon_count, user.invalid_logon_count, user.user_attribute });
         }

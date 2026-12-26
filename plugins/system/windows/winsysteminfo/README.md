@@ -26,8 +26,14 @@
 | `winsysteminfo.user` | SAM 用户：用户名、SID（机器 SID 来自 SECURITY 的 `PolMachineSid`，缺失时回退 SAM 域 `V` 值末 12 字节）、RID、解密后的 NT 哈希、全名、描述、上次登录/改密/登录失败时间、登录次数、用户属性 |
 | `winsysteminfo.browser` | 每个用户配置单元的 HTTP `UserChoice` ProgId（默认浏览器） |
 
-所有时间戳一律输出为绝对时刻（UTC），由宿主按界面时区渲染；`FILETIME` 为 0
-（从未发生）的时间不输出。
+所有时间戳由共享时间库 `libs/time.zig`（`time_zig`）统一换算并输出为绝对时刻
+（RFC 3339，UTC，`Z`），由宿主按界面时区渲染。标注「本地时区」的条目（安装时间、
+最后一次正常关机时间）按镜像的时区输出带偏移的 RFC 3339：偏移取自 SYSTEM 配置单元
+`ControlSet00N\Control\TimeZoneInformation` 的 `ActiveTimeBias`（缺失时用 `Bias`，
+Windows bias 为本地时间加 bias 得 UTC，故 UTC 偏移为 `-bias`），例如镜像为 UTC+8
+时输出 `2026-07-28 10:21:23 UTC+8`；没有 SYSTEM 时回退到 `profile.timezone`，
+仍未知才按 UTC。文本字段以可读形式显示（空格分隔、`UTC+8` 时区后缀），
+`timestamp` 类型字段仍按协议输出 RFC 3339。`FILETIME` 为 0（从未发生）的时间不输出。
 
 记录的来源由系统来源（`.from`）承载——在软件里可直接"定位源文件"跳转到对应
 配置单元，不再单设"数据来源"列。唯一的例外是 `winsysteminfo.browser` 的 `hive`

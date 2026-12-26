@@ -65,7 +65,7 @@ JWT 凭据是 base64url 编码的明文载荷，属标准解析而非解密：�
   外，来源列不保留（见 PLUGIN_SPEC 第二节）。
 - `uuremote.session` 将同一会话的 `connection_log_*` 与 `streamer_log_*`（相
   同时间戳+PID）以及 `.1/.2` 旋转分段合并为一行，`segments`/`size` 累加。
-- 会话时间戳取自文件名（本地时钟，无时区信息），按 UTC 渲染；`last_activity`
+- 会话时间戳取自文件名（本地时钟，无时区信息，经共享 `time_zig` 处理），按 UTC 渲染；`last_activity`
   取文件的修改时间。
 
 ## 选项

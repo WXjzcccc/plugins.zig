@@ -11,6 +11,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const time = b.dependency("time_zig", .{
+        .target = target,
+        .optimize = optimize,
+    });
 
     const mod = b.addModule("plist_zig", .{
         .root_source_file = b.path("src/root.zig"),
@@ -18,6 +22,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     mod.addImport("lovelycarve", sdk.module("lovelycarve"));
+    mod.addImport("time_zig", time.module("time_zig"));
 
     const mod_tests = b.addTest(.{ .root_module = mod });
     const run_mod_tests = b.addRunArtifact(mod_tests);

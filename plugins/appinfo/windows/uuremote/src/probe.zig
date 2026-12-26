@@ -15,6 +15,7 @@
 const std = @import("std");
 const ini = @import("ini_zig");
 const regf = @import("regf_zig");
+const time = @import("time_zig");
 
 const core = @import("core/uuremote.zig");
 const registry = @import("core/registry.zig");
@@ -136,7 +137,7 @@ fn probeIni(arena: std.mem.Allocator, bytes: []const u8) void {
         if (account.client_id) |client| std.debug.print("  client id:    {s}\n", .{client});
         if (account.system_id) |system| std.debug.print("  system id:    {s}\n", .{system});
         if (account.login_ip) |ip| std.debug.print("  login ip:     {s}\n", .{ip});
-        if (account.issued_at) |ms| std.debug.print("  issued at:    {s}\n", .{lcTimestamp(ms * 1000)});
+        if (account.issued_at) |seconds| std.debug.print("  issued at:    {s}\n", .{lcTimestamp(time.Instant.fromUnix(seconds).toUnixMillis())});
         std.debug.print("  token:        {s}\n", .{if (account.token_decoded) "decoded" else "not decodable"});
         return;
     }
@@ -177,13 +178,11 @@ fn probeIni(arena: std.mem.Allocator, bytes: []const u8) void {
 
 var timestamp_buffer: [48]u8 = undefined;
 
-/// Renders a Unix-millisecond timestamp as UTC via the SDK's formatter.
-/// The `Timestamp` owns an inline buffer, so the text is copied out before
-/// the value dies.
+/// Renders a Unix-millisecond timestamp as UTC via the shared time package.
+/// The formatted text owns an inline buffer, so it is copied out before the
+/// value dies.
 fn lcTimestamp(ms: i64) []const u8 {
-    const lc = @import("lovelycarve");
-    const timestamp = lc.record.Timestamp.fromUnixMillis(ms);
-    const text = timestamp.asStr();
-    @memcpy(timestamp_buffer[0..text.len], text);
-    return timestamp_buffer[0..text.len];
+    const rendered = time.Zone.utc.formatRfc3339(time.Instant.fromUnixMillis(ms), .{}) orelse return "?";
+    @memcpy(timestamp_buffer[0..rendered.len], rendered.asStr());
+    return timestamp_buffer[0..rendered.len];
 }

@@ -12,6 +12,8 @@
         .lovelycarve = .{ .path = "../../../zig-sdk" },
         // The shared AXML reader, extracted from this plugin's parser core.
         .axml_zig = .{ .path = "../../../libs/axml.zig" },
+        // Shared timestamp conversions and time zone formatting.
+        .time_zig = .{ .path = "../../../libs/time.zig" },
     },
     .paths = .{
         "build.zig",

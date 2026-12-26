@@ -38,15 +38,17 @@ const Plugin = struct {
     zqlite: bool = false,
     /// Whether the plugin's root module imports `plist_zig` (property lists).
     plist: bool = false,
+    /// Whether the plugin's root module imports `time_zig` (timestamp/time zone conversions).
+    time: bool = false,
 };
 
 const plugins = [_]Plugin{
-    .{ .name = "apkanalyzer", .dir = "plugins/evidence/apkanalyzer", .library = "apkanalyzer", .axml = true },
-    .{ .name = "winsysteminfo", .dir = "plugins/system/windows/winsysteminfo", .library = "winsysteminfo", .regf = true, .cryptobin = true },
+    .{ .name = "apkanalyzer", .dir = "plugins/evidence/apkanalyzer", .library = "apkanalyzer", .axml = true, .time = true },
+    .{ .name = "winsysteminfo", .dir = "plugins/system/windows/winsysteminfo", .library = "winsysteminfo", .regf = true, .cryptobin = true, .time = true },
     .{ .name = "navicat", .dir = "plugins/appinfo/windows/navicat", .library = "navicatanalyzer", .regf = true, .cryptobin = true },
     .{ .name = "mobaxterm", .dir = "plugins/appinfo/windows/mobaxterm", .library = "mobaxtermanalyzer", .regf = true, .cryptobin = true },
-    .{ .name = "uuremote", .dir = "plugins/appinfo/windows/uuremote", .library = "uuremote", .regf = true, .ini = true },
-    .{ .name = "androidsysteminfo", .dir = "plugins/system/android/androidsysteminfo", .library = "androidsysteminfo", .ini = true, .zqlite = true },
+    .{ .name = "uuremote", .dir = "plugins/appinfo/windows/uuremote", .library = "uuremote", .regf = true, .ini = true, .time = true },
+    .{ .name = "androidsysteminfo", .dir = "plugins/system/android/androidsysteminfo", .library = "androidsysteminfo", .ini = true, .zqlite = true, .time = true },
 };
 
 pub fn build(b: *std.Build) void {
@@ -118,6 +120,14 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .debug,
     });
+    const time = b.dependency("time_zig", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const host_time = b.dependency("time_zig", .{
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
 
     // ------------------------------------------------------- shared packer
 
@@ -142,6 +152,13 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(plist_tests).step);
 
+    // The shared time package is likewise tested by the root test step.
+    const time_tests = b.addTest(.{
+        .name = "time-test",
+        .root_module = host_time.module("time_zig"),
+    });
+    test_step.dependOn(&b.addRunArtifact(time_tests).step);
+
     // `zig build package` starts from an empty dist/: one clean run every
     // pack depends on, so the parallel packs never race over deletions.
     const clean_run = b.addRunArtifact(pack_exe);
@@ -165,6 +182,7 @@ pub fn build(b: *std.Build) void {
         if (plugin.cryptobin) module.addImport("zig_cryptobin", cryptobin.module("zig_cryptobin"));
         if (plugin.zqlite) module.addImport("zqlite", zqlite.module("zqlite"));
         if (plugin.plist) module.addImport("plist_zig", plist.module("plist_zig"));
+        if (plugin.time) module.addImport("time_zig", time.module("time_zig"));
 
         const library = b.addLibrary(.{
             .name = plugin.library,
@@ -195,6 +213,7 @@ pub fn build(b: *std.Build) void {
         if (plugin.cryptobin) host_root.addImport("zig_cryptobin", host_cryptobin.module("zig_cryptobin"));
         if (plugin.zqlite) host_root.addImport("zqlite", host_zqlite.module("zqlite"));
         if (plugin.plist) host_root.addImport("plist_zig", host_plist.module("plist_zig"));
+        if (plugin.time) host_root.addImport("time_zig", host_time.module("time_zig"));
         const tests = b.addTest(.{
             .name = b.fmt("{s}-test", .{plugin.name}),
             .root_module = host_root,

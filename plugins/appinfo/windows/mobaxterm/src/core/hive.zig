@@ -115,18 +115,3 @@ pub const Hive = struct {
         return items[0];
     }
 };
-
-/// FILETIME (100 ns intervals since 1601-01-01 UTC) to Unix seconds.
-pub fn filetimeToUnix(filetime: u64) i64 {
-    const seconds: i64 = @intCast(filetime / 10_000_000);
-    return seconds - 11_644_473_600;
-}
-
-const testing = std.testing;
-
-test "filetime conversion" {
-    // 1970-01-01 00:00:00 UTC.
-    try testing.expectEqual(@as(i64, 0), filetimeToUnix(116_444_736_000_000_000));
-    // Zero stays 1601-01-01; callers filter it out.
-    try testing.expectEqual(@as(i64, -11_644_473_600), filetimeToUnix(0));
-}

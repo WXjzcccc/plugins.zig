@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const regf = @import("regf_zig");
+const time = @import("time_zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -97,7 +98,7 @@ pub fn freeInfo(alloc: Allocator, info: *RegistryInfo) void {
 /// than guessed.
 fn microsToMillis(micros: u64) ?i64 {
     if (micros < 1_000_000_000_000_000 or micros > 2_000_000_000_000_000) return null;
-    return @intCast(micros / 1000);
+    return time.Instant.fromUnixMicros(@intCast(micros)).toUnixMillis();
 }
 
 fn stringValue(alloc: Allocator, hive: *regf.Hive, path: []const u8, name: []const u8) Allocator.Error!?[]const u8 {

@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const ini = @import("ini_zig");
+const time = @import("time_zig");
 const jwt = @import("jwt.zig");
 
 const Allocator = std.mem.Allocator;
@@ -173,7 +174,7 @@ pub fn collectAssistDevices(alloc: Allocator, doc: *const ini.Document) Allocato
                 obs.assist_configured = true;
             } else if (std.ascii.eqlIgnoreCase(entry.key, "last_refresh_time")) {
                 const s = std.fmt.parseInt(i64, entry.value, 10) catch continue;
-                if (plausibleSeconds(s)) obs.assist_refreshed_ms = s * 1000;
+                if (plausibleSeconds(s)) obs.assist_refreshed_ms = secondsToMillis(s);
             }
         }
         if (!obs.assist_configured) {
@@ -378,7 +379,12 @@ fn jsonTimestamp(value: ?std.json.Value) ?i64 {
     const text = jsonText(value) orelse return null;
     const s = std.fmt.parseInt(i64, text, 10) catch return null;
     if (!plausibleSeconds(s)) return null;
-    return s * 1000;
+    return secondsToMillis(s);
+}
+
+/// Unix seconds as Unix milliseconds through the shared time package.
+fn secondsToMillis(seconds: i64) i64 {
+    return time.Instant.fromUnix(seconds).toUnixMillis();
 }
 
 /// Frees a device list returned by one of the collectors.

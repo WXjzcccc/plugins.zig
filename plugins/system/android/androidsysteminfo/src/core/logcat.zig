@@ -15,6 +15,7 @@
 //! are appended to the previous record's message by the caller.
 
 const std = @import("std");
+const time_mod = @import("time_zig");
 
 /// One parsed logcat header line (continuations are handled by the caller).
 pub const Entry = struct {
@@ -158,34 +159,31 @@ pub fn parseLine(number: usize, buffer: []const u8, raw_line: []const u8) ?Entry
 }
 
 /// Formats the entry's wall-clock time as RFC 3339 with the banner's year
-/// and offset (`2026-07-17T13:16:20.531+08:00`); null when the banner had no
-/// known zone and the caller wants a zone-less time (it formats that itself
-/// through `Timestamp.localNanos`).
+/// and offset (`2026-07-17T13:16:20.531+08:00`) via the shared time package;
+/// null when the banner had no known zone and the caller wants a zone-less
+/// time.
 pub fn formatTimestamp(
     banner: Banner,
     entry: Entry,
     buffer: *[32]u8,
 ) ?[]const u8 {
     const offset = banner.offset_minutes orelse return null;
-    const sign: u8 = if (offset < 0) '-' else '+';
-    const magnitude: u32 = @intCast(if (offset < 0) -offset else offset);
-    const rendered = std.fmt.bufPrint(
-        buffer,
-        "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}{c}{d:0>2}:{d:0>2}",
-        .{
-            @as(u32, @intCast(banner.year)),
-            entry.month,
-            entry.day,
-            entry.hour,
-            entry.minute,
-            entry.second,
-            entry.millis,
-            sign,
-            magnitude / 60,
-            magnitude % 60,
-        },
-    ) catch return null;
-    return rendered;
+    const millis: u32 = @intCast(@mod(entry.millis, 1_000));
+    const instant = time_mod.Instant.fromCivil(
+        banner.year,
+        entry.month,
+        entry.day,
+        entry.hour,
+        entry.minute,
+        entry.second,
+        millis * 1_000_000,
+        offset,
+    ) orelse return null;
+    const zone = time_mod.Zone.fixed(offset) orelse return null;
+    const text = zone.formatRfc3339(instant, .{ .fraction_digits = 3 }) orelse return null;
+    if (text.len > buffer.len) return null;
+    @memcpy(buffer[0..text.len], text.buffer[0..text.len]);
+    return buffer[0..text.len];
 }
 
 const testing = std.testing;

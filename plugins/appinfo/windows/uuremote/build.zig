@@ -48,6 +48,14 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .optimize = .debug,
     });
+    const time = b.dependency("time_zig", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const host_time = b.dependency("time_zig", .{
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
 
     // ------------------------------------------------------------- library
 
@@ -62,6 +70,7 @@ pub fn build(b: *std.Build) void {
     module.addImport("lovelycarve", sdk.module("lovelycarve"));
     module.addImport("regf_zig", regf.module("regf_zig"));
     module.addImport("ini_zig", ini.module("ini_zig"));
+    module.addImport("time_zig", time.module("time_zig"));
 
     const library = b.addLibrary(.{
         .name = "uuremote",
@@ -90,6 +99,7 @@ pub fn build(b: *std.Build) void {
     host_root.addImport("lovelycarve", host_sdk.module("lovelycarve"));
     host_root.addImport("regf_zig", host_regf.module("regf_zig"));
     host_root.addImport("ini_zig", host_ini.module("ini_zig"));
+    host_root.addImport("time_zig", host_time.module("time_zig"));
     const tests = b.addTest(.{
         .name = "uuremote-test",
         .root_module = host_root,
@@ -108,6 +118,7 @@ pub fn build(b: *std.Build) void {
     probe_module.addImport("lovelycarve", host_sdk.module("lovelycarve"));
     probe_module.addImport("regf_zig", host_regf.module("regf_zig"));
     probe_module.addImport("ini_zig", host_ini.module("ini_zig"));
+    probe_module.addImport("time_zig", host_time.module("time_zig"));
     const probe_exe = b.addExecutable(.{ .name = "probe", .root_module = probe_module });
     const probe_install = b.addInstallArtifact(probe_exe, .{});
     const probe_step = b.step("probe", "Build the analysis probe (zig-out/bin/probe)");

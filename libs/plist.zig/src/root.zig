@@ -9,9 +9,8 @@
 const std = @import("std");
 
 const lc = @import("lovelycarve");
-const record = lc.record;
 const sdk = lc.errorcodes;
-const time = lc.time;
+const time = @import("time_zig");
 const wire = lc.wire;
 
 /// The key of the one-entry map a UID is.
@@ -150,9 +149,10 @@ const Xml = struct {
         }
         if (std.mem.eql(u8, tag.name, "date")) {
             const text = try self.textTag(alloc, "date");
-            const stamp = record.Timestamp.parse(std.mem.trim(u8, text, " \t\r\n")) orelse
+            const parsed = time.parseTimestamp(std.mem.trim(u8, text, " \t\r\n")) orelse
                 return error.Corrupt;
-            return .{ .string = try alloc.dupe(u8, stamp.asStr()) };
+            const formatted = time.formatParsedRfc3339(parsed, .{}) orelse return error.Corrupt;
+            return .{ .string = try alloc.dupe(u8, formatted.asStr()) };
         }
         if (std.mem.eql(u8, tag.name, "data")) {
             const text = try self.textTag(alloc, "data");
@@ -416,9 +416,10 @@ const Binary = struct {
             0x3 => {
                 if (cursor + 8 > self.bytes.len) return error.Corrupt;
                 const seconds: f64 = @bitCast(readU64(self.bytes[cursor..][0..8]));
-                const stamp = time.TimeConversion.mac_absolute.read(.{ .float = seconds }) orelse
+                const stamp = time.Conversion.mac_absolute.read(.{ .float = seconds }) orelse
                     return .nil;
-                return .{ .string = try alloc.dupe(u8, stamp.asStr()) };
+                const formatted = time.Zone.utc.formatRfc3339(stamp, .{}) orelse return .nil;
+                return .{ .string = try alloc.dupe(u8, formatted.asStr()) };
             },
             0x4 => {
                 const length = try self.count(&cursor, info);
@@ -626,9 +627,10 @@ const Graph = struct {
             if (object.get(name)) |content| return self.resolve(content);
         }
         if (object.getFloat("NS.time")) |seconds| {
-            const stamp = time.TimeConversion.mac_absolute.read(.{ .float = seconds }) orelse
+            const stamp = time.Conversion.mac_absolute.read(.{ .float = seconds }) orelse
                 return .nil;
-            return .{ .string = try self.alloc.dupe(u8, stamp.asStr()) };
+            const formatted = time.Zone.utc.formatRfc3339(stamp, .{}) orelse return .nil;
+            return .{ .string = try self.alloc.dupe(u8, formatted.asStr()) };
         }
         if (object.get("NS.uuidbytes")) |bytes_value| {
             const bytes = switch (bytes_value) {
