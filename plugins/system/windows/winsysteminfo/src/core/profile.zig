@@ -66,14 +66,14 @@ pub fn collectSystemInfo(
     try ctx.put("计算机名称", try computerName(alloc, system_hive));
     try ctx.put("版本信息", try ctx.softwareString(version_path, "EditionID"));
     const install_date = software_hive.dwordValue(version_path, "InstallDate");
-    try ctx.putTime("安装时间(本地时区)", if (install_date) |seconds| @as(i64, seconds) else null);
+    try ctx.putTime("安装时间(UTC)", if (install_date) |seconds| @as(i64, seconds) else null);
     try ctx.put("系统名称", try ctx.softwareString(version_path, "ProductName"));
     try ctx.put("发行ID", try ctx.softwareString(version_path, "ReleaseId"));
     try ctx.put("产品ID", try ctx.softwareString(version_path, "ProductId"));
     try ctx.put("注册所有者", try ctx.softwareString(version_path, "RegisteredOwner"));
     try ctx.put("注册组织", try ctx.softwareString(version_path, "RegisteredOrganization"));
     try ctx.put("系统时区", try timeZone(alloc, system_hive, software_hive));
-    try ctx.putTime("最后一次正常关机时间(本地时区)", try lastShutdownTime(system_hive, alloc));
+    try ctx.putTime("最后一次正常关机时间(UTC)", try lastShutdownTime(system_hive, alloc));
     const spkp_path = version_path ++ "\\SoftwareProtectionPlatform";
     if (software_hive.hasKey(spkp_path)) {
         try ctx.put("产品密钥备份(非当前密钥)", try ctx.softwareString(spkp_path, "BackupProductKeyDefault"));
