@@ -204,7 +204,7 @@ pub fn analyzeRun(run: *const lc.Run, inputs: []const lc.FileRef, items: Items) 
             for (items_out) |item| {
                 const from_system = std.mem.eql(u8, item.item, "计算机名称") or
                     std.mem.eql(u8, item.item, "系统时区") or
-                    std.mem.eql(u8, item.item, "最后一次正常关机时间(本地时区)");
+                    std.mem.eql(u8, item.item, "最后一次正常关机时间");
                 const value = if (item.timestamp) |seconds|
                     try displayTimestampValue(
                         run_arena,

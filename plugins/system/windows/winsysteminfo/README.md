@@ -27,8 +27,8 @@
 | `winsysteminfo.browser` | 每个用户配置单元的 HTTP `UserChoice` ProgId（默认浏览器） |
 
 所有时间戳由共享时间库 `libs/time.zig`（`time_zig`）统一换算并输出为绝对时刻
-（RFC 3339，UTC，`Z`），由宿主按界面时区渲染。标注「本地时区」的条目（安装时间、
-最后一次正常关机时间）按镜像的时区输出带偏移的 RFC 3339：偏移取自 SYSTEM 配置单元
+（RFC 3339，UTC，`Z`），由宿主按界面时区渲染。安装时间、最后一次正常关机时间
+按镜像的时区输出带偏移的时间：偏移取自 SYSTEM 配置单元
 `ControlSet00N\Control\TimeZoneInformation` 的 `ActiveTimeBias`（缺失时用 `Bias`，
 Windows bias 为本地时间加 bias 得 UTC，故 UTC 偏移为 `-bias`），例如镜像为 UTC+8
 时输出 `2026-07-28 10:21:23 UTC+8`；没有 SYSTEM 时回退到 `profile.timezone`，
